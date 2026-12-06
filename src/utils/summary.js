@@ -19,6 +19,9 @@ export function recentlyAdded(tools, limit = 5) {
 
 export const EDITORS_PICK_ID = "editors-pick";
 
+/** localStorage key for whether the Editor's Pick section is expanded. */
+export const EDITORS_PICK_OPEN_KEY = "aitoolbox:editors-pick-open";
+
 /**
  * Tools tagged for Editor's Pick, grouped by their subgroup label.
  * Groups keep the order they first appear in the sheet; tools keep sheet order.
@@ -37,4 +40,27 @@ export function groupEditorsPick(tools) {
     byLabel.get(label).tools.push(t);
   }
   return groups;
+}
+
+/**
+ * Read whether Editor's Pick should start expanded.
+ * Missing or unreadable storage defaults to open.
+ */
+export function readEditorsPickOpen(storage) {
+  try {
+    const value = storage?.getItem?.(EDITORS_PICK_OPEN_KEY);
+    if (value == null) return true;
+    return value === "1" || value === "true";
+  } catch {
+    return true;
+  }
+}
+
+/** Persist whether Editor's Pick is expanded. Failures (private mode) are ignored. */
+export function writeEditorsPickOpen(storage, open) {
+  try {
+    storage?.setItem?.(EDITORS_PICK_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    /* ignore quota / access errors */
+  }
 }

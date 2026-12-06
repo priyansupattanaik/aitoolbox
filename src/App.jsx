@@ -91,7 +91,7 @@ export default function App() {
                 <div className="recent-panel"><div className="recent-list reserve-row" /></div>
               </section>
             )}
-            {showEditorsPick && <EditorsPick tools={allTools} />}
+            {showEditorsPick && <EditorsPick tools={allTools} forceOpen={editorsOnly} />}
             {ready && !askActive && !trimmedQuery && activeCategory === "all" && <RecentlyAdded tools={allTools} />}
 
             {!editorsOnly && (

@@ -7,7 +7,7 @@ import { validateIsoDate, formatSheetDate, sectionKey, compareNames, headerCount
 import { resolveIcon } from "../src/utils/icons.js";
 import { buildCatalog, csvTextToRows, loadCatalogFromSheet, DEFAULT_SHEET, sheetConfigFromEnv, humanizeCategoryId } from "../src/shared/catalogCore.js";
 import { sortTools, SORT_OPTIONS, isSortId } from "../src/utils/sort.js";
-import { cardSummary, groupEditorsPick, recentlyAdded } from "../src/utils/summary.js";
+import { cardSummary, groupEditorsPick, recentlyAdded, EDITORS_PICK_OPEN_KEY, readEditorsPickOpen, writeEditorsPickOpen } from "../src/utils/summary.js";
 import handler, { resetCatalogStateForTests, setCatalogNowForTests } from "../netlify/functions/catalog.mjs";
 import recommendHandler, { resetRecommendStateForTests } from "../netlify/functions/recommend.mjs";
 import {
@@ -848,6 +848,22 @@ assert.deepStrictEqual(groupEditorsPick(undefined), []);
 const epCatalog = buildCatalog([{ name: "T", category: "coding", url: "https://x.dev", editors_pick: " Design " }, { name: "U", category: "coding", url: "https://y.dev" }], []);
 assert.strictEqual(epCatalog.groups[0].tools[0].editorsPick, "Design");
 assert.strictEqual(epCatalog.groups[0].tools[1].editorsPick, "");
+
+const epStore = new Map();
+const epStorage = {
+  getItem: (key) => (epStore.has(key) ? epStore.get(key) : null),
+  setItem: (key, value) => { epStore.set(key, String(value)); },
+};
+assert.strictEqual(readEditorsPickOpen(undefined), true, "missing storage defaults to open");
+assert.strictEqual(readEditorsPickOpen(epStorage), true, "empty storage defaults to open");
+writeEditorsPickOpen(epStorage, false);
+assert.strictEqual(epStore.get(EDITORS_PICK_OPEN_KEY), "0");
+assert.strictEqual(readEditorsPickOpen(epStorage), false);
+writeEditorsPickOpen(epStorage, true);
+assert.strictEqual(readEditorsPickOpen(epStorage), true);
+const throwingStorage = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+assert.strictEqual(readEditorsPickOpen(throwingStorage), true);
+writeEditorsPickOpen(throwingStorage, false);
 
 console.log("Test 7: Live sheet via Netlify Function handler...");
 const res = await handler(new Request("http://localhost/api/catalog"));
