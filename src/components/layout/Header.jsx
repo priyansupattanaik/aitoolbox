@@ -1,5 +1,3 @@
-import { SITE_CONFIG } from "../../config/site.js";
-
 export function Header({ totalTools, totalCategories, onBrandClick }) {
   return (
     <header className="site-header">
@@ -17,9 +15,6 @@ export function Header({ totalTools, totalCategories, onBrandClick }) {
             </>
           )}
         </p>
-        {SITE_CONFIG.githubUrl && (
-          <a className="header-link" href={SITE_CONFIG.githubUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
-        )}
       </div>
     </header>
   );

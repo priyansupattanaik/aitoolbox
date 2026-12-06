@@ -137,8 +137,8 @@ select:-webkit-autofill {
   min-height: 64px;
   padding: 8px var(--page-gutter);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "brand counts github";
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "brand counts";
   align-items: center;
   column-gap: 24px;
 }
@@ -171,24 +171,6 @@ select:-webkit-autofill {
 }
 
 .header-count { color: var(--text-primary); font-weight: 500; }
-
-.header-link {
-  grid-area: github;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.header-link { transition: color var(--transition-fast) var(--ease-standard); }
-.header-link:hover { color: var(--text-primary); }
 
 .page-main {
   flex: 1;
@@ -1080,8 +1062,8 @@ a.tool-card:hover .tool-external { color: var(--text-primary); }
     min-height: 56px;
     padding-top: 4px;
     padding-bottom: 4px;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "brand github" "counts counts";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "brand" "counts";
     row-gap: 0;
   }
 
