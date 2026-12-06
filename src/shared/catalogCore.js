@@ -33,18 +33,57 @@ export function csvTextToRows(text) {
   return rowsToObjects(rows);
 }
 
-export async function fetchSheetRows(sheetId, gid, { fetchImpl = fetch, timeoutMs = 10000 } = {}) {
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503]);
+const MAX_RETRY_WAIT_MS = 1000;
+
+function retryDelayMs(response, elapsed) {
+  const header = Number(response?.headers?.get?.("retry-after"));
+  if (Number.isFinite(header) && header >= 0) return header * 1000;
+  return Math.min(250, Math.max(0, elapsed));
+}
+
+async function fetchSheetOnce(url, fetchImpl, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
   try {
-    const response = await fetchImpl(buildSheetCsvUrl(sheetId, gid), { signal: controller.signal, redirect: "follow" });
-    if (!response.ok) return null;
-    return csvTextToRows(await response.text());
-  } catch {
-    return null;
+    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
+    const elapsed = Date.now() - started;
+    if (!response.ok) {
+      return {
+        rows: null,
+        elapsed,
+        retryable: RETRYABLE_STATUS.has(response.status),
+        retryAfterMs: retryDelayMs(response, elapsed),
+      };
+    }
+    const rows = csvTextToRows(await response.text());
+    return { rows, elapsed, retryable: rows == null, retryAfterMs: 250 };
+  } catch (error) {
+    const elapsed = Date.now() - started;
+    const aborted = error?.name === "AbortError";
+    return { rows: null, elapsed, retryable: !aborted, retryAfterMs: 250 };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * One sheet CSV download. A single extra attempt is allowed only for a fast,
+ * idempotent, transient failure that still fits inside timeoutMs.
+ * Timeouts are not retried. A Retry-After above one second is respected by
+ * skipping the extra attempt.
+ */
+export async function fetchSheetRows(sheetId, gid, { fetchImpl = fetch, timeoutMs = 10000, sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  const url = buildSheetCsvUrl(sheetId, gid);
+  const first = await fetchSheetOnce(url, fetchImpl, timeoutMs);
+  if (first.rows || !first.retryable) return first.rows;
+  if (first.retryAfterMs > MAX_RETRY_WAIT_MS) return null;
+  const remaining = timeoutMs - first.elapsed - first.retryAfterMs;
+  if (remaining < 500) return null;
+  await sleepImpl(first.retryAfterMs);
+  const second = await fetchSheetOnce(url, fetchImpl, remaining);
+  return second.rows;
 }
 
 const clean = (value) => String(value || "").trim();

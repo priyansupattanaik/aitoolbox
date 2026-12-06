@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compareNames } from "../utils/formatters.js";
 import { hostFromUrl, safeHttpUrl } from "../utils/url.js";
 import { DEFAULT_SORT, isSortId, sortTools } from "../utils/sort.js";
+import { PAGE_SIZE, paginate } from "../utils/pagination.js";
 
 function readSortFromUrl() {
   if (typeof window === "undefined") return DEFAULT_SORT;
@@ -16,38 +17,66 @@ function readSortFromUrl() {
  * @param {object|null} catalog
  */
 export function useCatalogDirectory(catalog) {
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [sortId, setSortIdState] = useState(readSortFromUrl);
+  const [page, setPage] = useState(1);
+  const [showAll, setShowAll] = useState(false);
+  const focusResults = useRef(false);
+
+  const setQuery = useCallback((value) => {
+    setQueryState(value);
+    setPage(1);
+  }, []);
 
   useEffect(() => {
     if (!catalog?.groups) return undefined;
     const handleHash = () => {
       const hash = decodeURIComponent(window.location.hash.replace(/^#/, ""));
       const isKnown = catalog.groups.some((group) => group.category.id === hash);
-      setActiveCategory(isKnown ? hash : "all");
+      const next = isKnown ? hash : "all";
+      setActiveCategory((prev) => {
+        if (prev !== next) setPage(1);
+        return next;
+      });
     };
     handleHash();
     window.addEventListener("hashchange", handleHash);
     return () => window.removeEventListener("hashchange", handleHash);
   }, [catalog]);
 
-  const selectCategory = (catId) => {
+  const selectCategory = useCallback((catId) => {
     const next = catId || "all";
     setActiveCategory(next);
+    setPage(1);
     const base = window.location.pathname + window.location.search;
     window.history.replaceState(null, "", next === "all" ? base : `${base}#${encodeURIComponent(next)}`);
-  };
+  }, []);
 
-  const setSortId = (id) => {
+  const setSortId = useCallback((id) => {
     const next = isSortId(id) ? id : DEFAULT_SORT;
     setSortIdState(next);
+    setPage(1);
     const params = new URLSearchParams(window.location.search);
     if (next === DEFAULT_SORT) params.delete("sort");
     else params.set("sort", next);
     const qs = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
-  };
+  }, []);
+
+  const resetDiscovery = useCallback(() => {
+    setQueryState("");
+    setPage(1);
+    setShowAll(false);
+    setActiveCategory("all");
+    const base = window.location.pathname + window.location.search;
+    window.history.replaceState(null, "", base);
+  }, []);
+
+  const setListMode = useCallback((all) => {
+    setShowAll(Boolean(all));
+    if (!all) setPage(1);
+  }, []);
 
   const categories = useMemo(() => {
     if (!catalog?.groups) return [];
@@ -67,14 +96,16 @@ export function useCatalogDirectory(catalog) {
     for (const group of catalog.groups) {
       for (const tool of group.tools) {
         const href = safeHttpUrl(tool.url);
-        list.push({
+        const entry = {
           ...tool,
           categoryName: group.category.name,
           href,
           host: tool.host || (href ? hostFromUrl(href) : ""),
           added: tool.added || "",
           github: tool.github || "",
-        });
+        };
+        entry.searchText = `${entry.name} ${entry.shortDescription || ""} ${entry.description} ${entry.host} ${entry.categoryName} ${entry.source}`.toLowerCase();
+        list.push(entry);
       }
     }
     return list;
@@ -83,16 +114,41 @@ export function useCatalogDirectory(catalog) {
   const sanitizedQuery = query.trim().toLowerCase();
 
   const filteredTools = useMemo(() => {
-    const matches = allTools.filter((tool) => {
-      if (activeCategory !== "all" && tool.category !== activeCategory) return false;
-      if (!sanitizedQuery) return true;
-      const haystack = `${tool.name} ${tool.shortDescription || ""} ${tool.description} ${tool.host} ${tool.categoryName} ${tool.source}`.toLowerCase();
-      return haystack.includes(sanitizedQuery);
-    });
+    const matches = [];
+    for (const tool of allTools) {
+      if (activeCategory !== "all" && tool.category !== activeCategory) continue;
+      if (sanitizedQuery && !tool.searchText.includes(sanitizedQuery)) continue;
+      matches.push(tool);
+    }
     return sortTools(matches, sortId);
   }, [allTools, activeCategory, sanitizedQuery, sortId]);
 
+  const pageSlice = useMemo(() => paginate(filteredTools, page, PAGE_SIZE), [filteredTools, page]);
+
+  const goToPage = useCallback((next) => {
+    setPage((current) => {
+      const value = Math.max(1, Number(next) || 1);
+      if (current === value) return current;
+      focusResults.current = true;
+      return value;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!focusResults.current) return undefined;
+    focusResults.current = false;
+    const heading = document.getElementById("directory-title");
+    if (!heading) return undefined;
+    const header = document.querySelector(".site-header");
+    const offset = (header?.getBoundingClientRect().height || 0) + 8;
+    const top = heading.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+    heading.focus({ preventScroll: true });
+    return undefined;
+  }, [pageSlice.safePage, page]);
+
   const activeCategoryMeta = categories.find((c) => c.id === activeCategory);
+  const visibleTools = showAll ? filteredTools : pageSlice.visible;
 
   return {
     query,
@@ -105,5 +161,15 @@ export function useCatalogDirectory(catalog) {
     activeCategoryMeta,
     allTools,
     filteredTools,
+    visibleTools,
+    page: pageSlice.safePage,
+    totalPages: pageSlice.totalPages,
+    startIndex: pageSlice.startIndex,
+    endIndex: pageSlice.endIndex,
+    showAll,
+    goToPage,
+    resetDiscovery,
+    setListMode,
+    pageSize: PAGE_SIZE,
   };
 }

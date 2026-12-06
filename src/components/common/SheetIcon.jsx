@@ -2,7 +2,7 @@ import React from "react";
 import { resolveIcon } from "../../utils/icons.js";
 
 /**
- * Renders a tool icon based on spreadsheet name with graceful Sparkles fallback.
+ * Renders a catalog icon. Unknown names use a neutral box.
  *
  * @param {{ name?: string, size?: number, className?: string }} props
  */
@@ -11,7 +11,7 @@ export function SheetIcon({ name, size = 18, className = "" }) {
 
   return (
     <span className={`tool-icon ${className}`.trim()} aria-hidden="true">
-      <IconComponent size={size} />
+      <IconComponent size={size} strokeWidth={1.75} />
     </span>
   );
 }

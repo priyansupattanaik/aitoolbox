@@ -30,3 +30,6 @@ dist-ssr
 .netlify
 .grok
 *.map
+
+# Phase review evidence. Not part of the deployed site.
+/artifacts/

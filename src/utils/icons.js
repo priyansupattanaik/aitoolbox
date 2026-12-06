@@ -7,7 +7,7 @@ import {
   Bot, Cpu, Layers, Globe, Terminal, Wrench, Search, File,
   Database, Key, Lock, Server, Eye, Settings, Compass,
   Flame, Lightbulb, Play, Users, Workflow, Binary, Radio,
-  Tv, Boxes, FileCode, Code2, Package, Sliders
+  Tv, Boxes, FileCode, Code2, Package, Sliders, Box
 } from "lucide-react";
 
 /**
@@ -82,7 +82,7 @@ const ICON_MAP = {
  * @returns {import('react').ComponentType<{ size?: number, className?: string }>}
  */
 export function resolveIcon(name) {
-  if (!name || typeof name !== "string") return Sparkles;
+  if (!name || typeof name !== "string") return Box;
   const key = name.toLowerCase().replace(/[-_\s]/g, "");
-  return ICON_MAP[key] || Sparkles;
+  return ICON_MAP[key] || Box;
 }

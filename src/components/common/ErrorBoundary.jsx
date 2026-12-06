@@ -1,4 +1,5 @@
 import React from "react";
+import { AlertTriangle } from "lucide-react";
 
 export class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -22,22 +23,16 @@ export class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="error-fallback-view" role="alert">
-          <div className="error-fallback-card">
-            <div className="error-badge">Application Error</div>
-            <h2>Something unexpected occurred</h2>
-            <p className="error-msg">
-              {this.state.error?.message || "An error prevented the interface from loading."}
-            </p>
-            <button
-              type="button"
-              className="error-action-btn"
-              onClick={this.handleReset}
-            >
-              Reload Application
+        <main className="error-fallback-view">
+          <div className="error-fallback-card status-card" role="alert">
+            <AlertTriangle size={20} className="alert-icon" aria-hidden="true" strokeWidth={1.75} />
+            <h1>Something went wrong</h1>
+            <p>Reload the page to try again.</p>
+            <button type="button" className="error-action-btn" onClick={this.handleReset}>
+              Reload
             </button>
           </div>
-        </div>
+        </main>
       );
     }
 

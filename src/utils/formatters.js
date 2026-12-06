@@ -34,12 +34,8 @@ export function formatSheetDate(iso) {
     const valid = validateIsoDate(iso);
     if (!valid) return "";
     const [year, month, day] = valid.split("-").map(Number);
-    return new Intl.DateTimeFormat("en", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(Date.UTC(year, month - 1, day)));
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${day} ${months[month - 1]} ${year}`;
   } catch {
     return "";
   }
@@ -83,4 +79,14 @@ export function sectionKey(name = "") {
  */
 export function plural(count, singular, pluralForm) {
   return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+/** Header count line. Uses singular nouns when the live count is one. */
+export function headerCountLabel(totalTools, totalCategories) {
+  return `${plural(totalTools, "tool", "tools")} · ${plural(totalCategories, "category", "categories")}`;
+}
+
+/** Footer count sentence. */
+export function footerCountLabel(totalTools, totalCategories) {
+  return `${plural(totalTools, "tool", "tools")} across ${plural(totalCategories, "category", "categories")}.`;
 }

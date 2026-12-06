@@ -5,8 +5,8 @@ import { formatSheetDate } from "../../utils/formatters.js";
 import { cardSummary } from "../../utils/summary.js";
 
 /**
- * One tool in the directory. The description is a single short line
- * (the sheet's short_description, falling back to the full description).
+ * One directory entry. The visible description is clamped to two lines.
+ * The full summary string stays in the DOM.
  *
  * @param {{
  *   tool: {
@@ -19,7 +19,6 @@ import { cardSummary } from "../../utils/summary.js";
  *     categoryName?: string,
  *     icon?: string,
  *     added?: string,
- *     source?: string,
  *     github?: string,
  *     index?: number
  *   },
@@ -30,6 +29,8 @@ import { cardSummary } from "../../utils/summary.js";
 function ToolCardComponent({ tool, domId, reason }) {
   const summary = cardSummary(tool);
   const elementId = domId || `tool-${tool.id}`;
+  const dateLabel = tool.added ? formatSheetDate(tool.added) : "";
+  const githubLabel = typeof tool.github === "string" && /^https?:\/\//i.test(tool.github.trim());
 
   const content = (
     <div className="tool-card-inner">
@@ -42,9 +43,7 @@ function ToolCardComponent({ tool, domId, reason }) {
           {tool.host && <span className="tool-host-label">{tool.host}</span>}
         </div>
         {tool.href && (
-          <span className="tool-action-circle" aria-hidden="true">
-            <ArrowUpRight size={15} />
-          </span>
+          <ArrowUpRight className="tool-external" size={16} aria-hidden="true" strokeWidth={1.75} />
         )}
       </div>
 
@@ -52,17 +51,22 @@ function ToolCardComponent({ tool, domId, reason }) {
 
       {reason && (
         <p className="tool-card-reason">
-          <span className="sr-only">Why it fits: </span>
+          <span className="reason-label">Why it fits</span>
           {reason}
         </p>
       )}
 
-      <div className="tool-card-foot">
-        {tool.categoryName && <span className="tool-tag">{tool.categoryName}</span>}
-        {tool.source && <span className="tool-tag is-muted">via {tool.source}</span>}
-        {tool.github && <span className="tool-tag is-github">GitHub repo</span>}
-        {tool.added && <time className="tool-date" dateTime={tool.added}>{formatSheetDate(tool.added)}</time>}
-      </div>
+      {(tool.categoryName || githubLabel || dateLabel) && (
+        <div className="tool-card-foot">
+          {(tool.categoryName || githubLabel) && (
+            <div className="tool-card-meta">
+              {tool.categoryName && <span className="tool-card-category">{tool.categoryName}</span>}
+              {githubLabel && <span className="tool-card-github">GitHub</span>}
+            </div>
+          )}
+          {dateLabel && <time className="tool-date" dateTime={tool.added}>{dateLabel}</time>}
+        </div>
+      )}
 
       {tool.href && <span className="sr-only">Opens external website for {tool.name} in a new tab</span>}
     </div>
@@ -76,7 +80,7 @@ function ToolCardComponent({ tool, domId, reason }) {
     );
   }
   return (
-    <div id={elementId} className="tool-card">
+    <div id={elementId} className="tool-card is-static">
       {content}
     </div>
   );

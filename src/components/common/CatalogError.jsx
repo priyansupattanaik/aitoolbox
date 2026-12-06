@@ -1,28 +1,26 @@
 import React from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 /**
- * Shown when the Google Sheet cannot be loaded. The sheet is the only data
- * source, so nothing else is rendered in its place.
+ * Shown when the directory cannot be loaded.
  *
  * @param {{ message?: string|null, onRetry: () => void }} props
  */
 export function CatalogError({ message, onRetry }) {
+  const safeDetail = message && !/sheet|google|spreadsheet/i.test(message) ? message : "";
   return (
-    <div className="loading-view" role="alert">
-      <div className="loading-card catalog-error-card">
-        <AlertTriangle size={28} className="alert-icon" aria-hidden="true" />
+    <main className="loading-view">
+      <div className="loading-card status-card" role="alert">
+        <AlertTriangle size={20} className="alert-icon" aria-hidden="true" strokeWidth={1.75} />
         <div className="loading-text">
-          <div className="loading-title">Catalog unavailable</div>
-          <div className="loading-sub">
-            {message || "Could not load the catalog from Google Sheets."} Check your connection and try again.
-          </div>
+          <h1 className="loading-title">Unable to load the directory</h1>
+          <p className="loading-sub">
+            The directory could not be loaded. Check your connection and try again.
+            {safeDetail ? ` ${safeDetail}` : ""}
+          </p>
         </div>
-        <button type="button" className="retry-btn" onClick={onRetry}>
-          <RefreshCw size={13} aria-hidden="true" />
-          <span>Retry</span>
-        </button>
+        <button type="button" className="retry-btn" onClick={onRetry}>Retry</button>
       </div>
-    </div>
+    </main>
   );
 }
