@@ -58,6 +58,8 @@ npm run build
 
 Netlify uses that command, publishes `dist`, and bundles `netlify/functions` with esbuild. Static security headers and asset caching are in `netlify.toml`.
 
+`VITE_SITE_TITLE`, `VITE_SITE_AUTHOR`, and `VITE_GITHUB_REPO_URL` are public branding. `SHEET_ID`, `TOOLS_GID`, and `CATEGORIES_GID` identify the public catalog sheet. `NIM_MODEL` is a model id. Those keys are listed in `SECRETS_SCAN_OMIT_KEYS` because their values are intentionally present in the repository. `NVIDIA_API_KEY` is the private credential and must never be added to that list. Secret scanning stays enabled.
+
 ## Tests
 
 ```bash

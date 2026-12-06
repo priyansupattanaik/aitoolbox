@@ -14,6 +14,7 @@ import {
   normalizeQuery, queryKeywords, flattenCatalog, buildCompactCatalog, buildMessages,
   parseModelJson, validatePicks, createRateLimiter, callNim, readBoundedBody, selectEligible,
   SYSTEM_PROMPT, MAX_CATALOG_CHARS, DEFAULT_NIM_MODEL, PROMPT_VERSION,
+  requiredConstraints, supportsConstraint, applyRequestConstraints, catalogHasConstraintSupport,
 } from "../src/shared/recommendCore.js";
 import { MAX_QUERY_CHARS, MAX_PICKS, MAX_BODY_BYTES } from "../src/utils/recommendLimits.js";
 import { fetchRecommendations } from "../src/services/recommendService.js";
@@ -263,7 +264,17 @@ assert.strictEqual(payload.catalog, compact.text);
 assert(!msgs[0].content.includes(payload.request));
 assert(MAX_CATALOG_CHARS <= 60000);
 assert.strictEqual(DEFAULT_NIM_MODEL, "nvidia/nemotron-3.5-super-vl-120b-a12b");
-assert.strictEqual(PROMPT_VERSION, "2026-12-06-grounded-v1");
+assert(/commercial-use rights/i.test(SYSTEM_PROMPT));
+assert(/GitHub repository does not establish an open-source license/i.test(SYSTEM_PROMPT));
+assert.strictEqual(PROMPT_VERSION, "2026-12-06-grounded-v2");
+const toml = readFileSync("netlify.toml", "utf8");
+assert.strictEqual(
+  toml.match(/SECRETS_SCAN_OMIT_KEYS = "([^"]+)"/)?.[1],
+  "NIM_MODEL,VITE_GITHUB_REPO_URL,VITE_SITE_AUTHOR,VITE_SITE_TITLE,SHEET_ID,TOOLS_GID,CATEGORIES_GID"
+);
+assert(!toml.includes("NVIDIA_API_KEY"));
+assert(!/SECRETS_SCAN_ENABLED\s*=\s*"false"/i.test(toml));
+assert(!toml.includes("SECRETS_SCAN_OMIT_PATHS"));
 assert(!readFileSync("netlify/functions/recommend.mjs", "utf8").includes("body.model"), "visitors cannot pick the model");
 
 console.log("Test 11: Recommender JSON parsing...");
@@ -309,6 +320,54 @@ assert.strictEqual(validatePicks("nope", recTools).ok, false);
 assert.deepStrictEqual(validatePicks([], recTools).picks, []);
 const control = validatePicks([{ ref: 1, reason: "line\u0000one" }], recTools);
 assert.strictEqual(control.picks[0].reason, "line one");
+
+console.log("Test 12b: Pricing and licensing constraints...");
+const licenseTools = [
+  { id: "free-only", description: "A free writing assistant" },
+  { id: "trial-only", description: "Start a free trial of the editor" },
+  { id: "github-only", description: "Source is at https://github.com/example/editor" },
+  { id: "mit-free", description: "Free editor released under the MIT license" },
+  { id: "mit-noncommercial", description: "MIT license for non-commercial personal use only" },
+  { id: "oss-reserved", description: "Open source, all rights reserved" },
+  { id: "paid", description: "Paid terminal coding agent" },
+];
+assert.deepStrictEqual(requiredConstraints("Only tools that are free for commercial use"), ["commercial-use", "free-access"]);
+assert.deepStrictEqual(requiredConstraints("Which tools can I use in a commercial product?"), ["commercial-use"]);
+assert.deepStrictEqual(requiredConstraints("Remove the background from a photo"), []);
+assert.deepStrictEqual(requiredConstraints("a video editor, preferably free"), []);
+assert.deepStrictEqual(requiredConstraints("I want a video editor that is not free"), []);
+assert.deepStrictEqual(requiredConstraints("मुझे commercial use के लिए मुफ्त video editor चाहिए"), ["commercial-use", "free-access"]);
+assert.strictEqual(supportsConstraint("A free writing assistant", "commercial-use"), false);
+assert.strictEqual(supportsConstraint("A free writing assistant", "free-access"), true);
+assert.strictEqual(supportsConstraint("Start a free trial of the editor", "free-access"), false);
+assert.strictEqual(supportsConstraint("Source is at https://github.com/example/editor", "open-source"), false);
+assert.strictEqual(supportsConstraint("Free editor released under the MIT license", "commercial-use"), true);
+assert.strictEqual(supportsConstraint("Free editor released under the MIT license", "open-source"), true);
+assert.strictEqual(supportsConstraint("MIT license for non-commercial personal use only", "commercial-use"), false);
+assert.strictEqual(supportsConstraint("Open source, all rights reserved", "open-source"), false);
+const commercialQuery = "Only tools that are free for commercial use";
+assert.strictEqual(catalogHasConstraintSupport(commercialQuery, licenseTools), true);
+assert.deepStrictEqual(
+  applyRequestConstraints(commercialQuery, [
+    { id: "free-only", reason: "Described as free" },
+    { id: "mit-free", reason: "Free and MIT licensed" },
+    { id: "github-only", reason: "Has a repository" },
+  ], licenseTools).picks.map((pick) => pick.id),
+  ["mit-free"]
+);
+assert.deepStrictEqual(applyRequestConstraints("Show an open-source editor", [{ id: "github-only", reason: "GitHub" }], licenseTools).picks, []);
+assert.deepStrictEqual(
+  applyRequestConstraints("Find a completely free editor", [{ id: "trial-only", reason: "trial" }, { id: "free-only", reason: "free" }], licenseTools).picks.map((pick) => pick.id),
+  ["free-only"]
+);
+assert.deepStrictEqual(
+  applyRequestConstraints("a video editor, preferably free", [{ id: "paid", reason: "edits video" }], licenseTools).picks.map((pick) => pick.id),
+  ["paid"]
+);
+assert.deepStrictEqual(
+  applyRequestConstraints("I want a video editor that is not free", [{ id: "paid", reason: "paid agent" }], licenseTools).picks.map((pick) => pick.id),
+  ["paid"]
+);
 
 console.log("Test 13: Rate limiter and upstream call...");
 const rl = createRateLimiter({ limit: 2, windowMs: 1000 });
@@ -416,6 +475,31 @@ const noMatch = await recommendPost("video editor", {
   fetchImpl: nimJson('{"picks":[]}'),
 });
 assert.deepStrictEqual(await noMatch.json(), { picks: [] });
+let constraintCalls = 0;
+const abstained = await recommendPost("Only tools that are free for commercial use", {
+  ip: "constraint-1",
+  now: 8_000_350,
+  tools: recTools,
+  fetchImpl: () => { constraintCalls += 1; return nimJson('{"picks":[{"ref":1,"reason":"free"}]}')(); },
+});
+assert.strictEqual(abstained.status, 200);
+assert.deepStrictEqual(await abstained.json(), { picks: [] });
+assert.strictEqual(constraintCalls, 0, "unsupported commercial-use evidence does not call the provider");
+const licensedTools = flattenCatalog(buildCatalog(
+  [
+    { id: "MitFree", name: "MitFree", description: "Free editor released under the MIT license", url: "https://mit.example", category: "coding" },
+    { id: "FreeOnly", name: "FreeOnly", description: "A free writing assistant", url: "https://free.example", category: "coding" },
+  ],
+  [{ id: "coding", name: "Coding" }]
+));
+const filteredConstraint = await recommendPost("Only tools that are free for commercial use", {
+  ip: "constraint-2",
+  now: 8_000_360,
+  tools: licensedTools,
+  fetchImpl: nimJson('{"picks":[{"ref":2,"reason":"Described as free"},{"ref":1,"reason":"Free and MIT licensed"}]}'),
+});
+assert.strictEqual(filteredConstraint.status, 200);
+assert.deepStrictEqual(await filteredConstraint.json(), { picks: [{ id: "MitFree", reason: "Free and MIT licensed" }] });
 const leaked = await recommendPost("video editor", {
   ip: "ground-5",
   now: 8_000_400,

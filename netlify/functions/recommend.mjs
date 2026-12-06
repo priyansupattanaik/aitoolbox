@@ -11,6 +11,8 @@ import {
   parseModelJson,
   readBoundedBody,
   validatePicks,
+  applyRequestConstraints,
+  catalogHasConstraintSupport,
 } from "../../src/shared/recommendCore.js";
 
 const headers = {
@@ -107,6 +109,19 @@ export default async (request, context = {}) => {
   if (!loaded.tools?.length) return json(502, { error: FAILED });
 
   const model = (process.env.NIM_MODEL || "").trim() || DEFAULT_NIM_MODEL;
+  if (!catalogHasConstraintSupport(q.query, loaded.tools)) {
+    logEvent({
+      status: 200,
+      model,
+      cache: loaded.cache,
+      candidates: loaded.tools.length,
+      eligible: loaded.tools.length,
+      accepted: 0,
+      provider: "not-called",
+      constraint: "abstain",
+    });
+    return json(200, { picks: [] });
+  }
   const compactStarted = Date.now();
   const compact = buildCompactCatalog(loaded.tools, q.query);
   const compactMs = Date.now() - compactStarted;
@@ -155,6 +170,7 @@ export default async (request, context = {}) => {
     });
     return json(502, { error: FAILED });
   }
+  const constrained = applyRequestConstraints(q.query, verdict.picks, compact.candidates);
   logEvent({
     status: 200,
     model,
@@ -164,13 +180,14 @@ export default async (request, context = {}) => {
     candidates: compact.included,
     eligible: compact.total,
     contextChars: compact.text.length,
-    accepted: verdict.picks.length,
-    rejected: verdict.rejected,
+    accepted: constrained.picks.length,
+    rejected: verdict.rejected + (verdict.picks.length - constrained.picks.length),
     provider: "ok",
+    constraint: constrained.required.length ? "filtered" : "none",
     promptTokens: result.usage?.promptTokens ?? null,
     completionTokens: result.usage?.completionTokens ?? null,
   });
-  return json(200, { picks: verdict.picks });
+  return json(200, { picks: constrained.picks });
 };
 
 export const config = {

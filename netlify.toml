@@ -3,7 +3,7 @@
   publish = "dist"
 
 [build.environment]
-  SECRETS_SCAN_OMIT_KEYS = "NIM_MODEL"
+  SECRETS_SCAN_OMIT_KEYS = "NIM_MODEL,VITE_GITHUB_REPO_URL,VITE_SITE_AUTHOR,VITE_SITE_TITLE,SHEET_ID,TOOLS_GID,CATEGORIES_GID"
 
 [functions]
   directory = "netlify/functions"
