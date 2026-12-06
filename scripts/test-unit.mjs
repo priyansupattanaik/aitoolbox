@@ -7,7 +7,7 @@ import { validateIsoDate, formatSheetDate, sectionKey, compareNames, headerCount
 import { resolveIcon } from "../src/utils/icons.js";
 import { buildCatalog, csvTextToRows, loadCatalogFromSheet, DEFAULT_SHEET, sheetConfigFromEnv, humanizeCategoryId } from "../src/shared/catalogCore.js";
 import { sortTools, SORT_OPTIONS, isSortId } from "../src/utils/sort.js";
-import { cardSummary, recentlyAdded } from "../src/utils/summary.js";
+import { cardSummary, groupEditorsPick, recentlyAdded } from "../src/utils/summary.js";
 import handler, { resetCatalogStateForTests, setCatalogNowForTests } from "../netlify/functions/catalog.mjs";
 import recommendHandler, { resetRecommendStateForTests } from "../netlify/functions/recommend.mjs";
 import {
@@ -74,7 +74,7 @@ assert.strictEqual(beta.added, "");
 assert.strictEqual(built.groups[1].category.name, "Uncategorized");
 assert(!JSON.stringify(built).includes("SHOULD_NOT_LEAK"), "internal columns must be dropped");
 assert(!/source-shots|SCREENSHOT_NOTE|github\.com\/a"/.test(JSON.stringify(built)), "screenshot, source note and source URL columns are not sent to the browser");
-assert.deepStrictEqual(Object.keys(alpha).sort(), ["added","category","description","github","host","icon","id","index","name","shortDescription","source","url"]);
+assert.deepStrictEqual(Object.keys(alpha).sort(), ["added","category","description","editorsPick","github","host","icon","id","index","name","shortDescription","source","url"]);
 assert.strictEqual(buildCatalog([], []), null);
 const extra = buildCatalog(csvTextToRows(`id,name,url,category,date_added
 p,Placeholder,https://p.dev,agent-tools,2025-01-01
@@ -833,6 +833,21 @@ console.log("Test 16: Catalog upstream failures, cache, and context budget...");
   assert.ok(huge.text.length <= MAX_CATALOG_CHARS);
   assert.ok(huge.candidates.every((tool) => tool.url.startsWith("https://")));
 }
+
+console.log("Test 17: Editor's Pick grouping...");
+const epSample = [
+  { name: "a", editorsPick: "Design", index: 5 },
+  { name: "b", editorsPick: "", index: 6 },
+  { name: "c", editorsPick: "Analytics", index: 2 },
+  { name: "d", editorsPick: "Design", index: 1 },
+];
+const epGroups = groupEditorsPick(epSample);
+assert.deepStrictEqual(epGroups.map((g) => g.label), ["Design", "Analytics"]);
+assert.deepStrictEqual(epGroups[0].tools.map((t) => t.name), ["d", "a"]);
+assert.deepStrictEqual(groupEditorsPick(undefined), []);
+const epCatalog = buildCatalog([{ name: "T", category: "coding", url: "https://x.dev", editors_pick: " Design " }, { name: "U", category: "coding", url: "https://y.dev" }], []);
+assert.strictEqual(epCatalog.groups[0].tools[0].editorsPick, "Design");
+assert.strictEqual(epCatalog.groups[0].tools[1].editorsPick, "");
 
 console.log("Test 7: Live sheet via Netlify Function handler...");
 const res = await handler(new Request("http://localhost/api/catalog"));

@@ -156,6 +156,7 @@ export function buildCatalog(toolRows, catRows) {
       github: safeHttpUrl(row.github) || "",
       added: addedDate(row.date_added),
       source: clean(row.source),
+      editorsPick: clean(row.editors_pick),
       index,
     });
   }

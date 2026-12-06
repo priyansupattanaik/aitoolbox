@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compareNames } from "../utils/formatters.js";
 import { hostFromUrl, safeHttpUrl } from "../utils/url.js";
+import { EDITORS_PICK_ID } from "../utils/summary.js";
 import { DEFAULT_SORT, isSortId, sortTools } from "../utils/sort.js";
 import { PAGE_SIZE, paginate } from "../utils/pagination.js";
 
@@ -33,7 +34,7 @@ export function useCatalogDirectory(catalog) {
     if (!catalog?.groups) return undefined;
     const handleHash = () => {
       const hash = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-      const isKnown = catalog.groups.some((group) => group.category.id === hash);
+      const isKnown = hash === EDITORS_PICK_ID || catalog.groups.some((group) => group.category.id === hash);
       const next = isKnown ? hash : "all";
       setActiveCategory((prev) => {
         if (prev !== next) setPage(1);
@@ -80,7 +81,7 @@ export function useCatalogDirectory(catalog) {
 
   const categories = useMemo(() => {
     if (!catalog?.groups) return [];
-    return catalog.groups
+    const list = catalog.groups
       .map((group) => ({
         id: group.category.id,
         name: group.category.name,
@@ -88,6 +89,9 @@ export function useCatalogDirectory(catalog) {
         count: group.tools.length,
       }))
       .sort((a, b) => compareNames(a.name, b.name));
+    const picks = catalog.groups.reduce((n, g) => n + g.tools.filter((t) => t.editorsPick).length, 0);
+    if (picks) list.unshift({ id: EDITORS_PICK_ID, name: "Editor's Pick", description: "Hand-picked open-source tools, grouped by use", count: picks });
+    return list;
   }, [catalog]);
 
   const allTools = useMemo(() => {
@@ -102,6 +106,7 @@ export function useCatalogDirectory(catalog) {
           href,
           host: tool.host || (href ? hostFromUrl(href) : ""),
           added: tool.added || "",
+          editorsPick: tool.editorsPick || "",
           github: tool.github || "",
         };
         entry.searchText = `${entry.name} ${entry.shortDescription || ""} ${entry.description} ${entry.host} ${entry.categoryName} ${entry.source}`.toLowerCase();
@@ -116,7 +121,9 @@ export function useCatalogDirectory(catalog) {
   const filteredTools = useMemo(() => {
     const matches = [];
     for (const tool of allTools) {
-      if (activeCategory !== "all" && tool.category !== activeCategory) continue;
+      if (activeCategory === EDITORS_PICK_ID) {
+        if (!tool.editorsPick) continue;
+      } else if (activeCategory !== "all" && tool.category !== activeCategory) continue;
       if (sanitizedQuery && !tool.searchText.includes(sanitizedQuery)) continue;
       matches.push(tool);
     }

@@ -9,11 +9,13 @@ import { CategoryNav } from "./components/filters/CategoryNav.jsx";
 import { SortSelect } from "./components/filters/SortSelect.jsx";
 import { ToolCard } from "./components/tools/ToolCard.jsx";
 import { DirectoryPagination } from "./components/tools/DirectoryPagination.jsx";
+import { EditorsPick } from "./components/tools/EditorsPick.jsx";
 import { RecentlyAdded } from "./components/tools/RecentlyAdded.jsx";
 import { EmptyState } from "./components/common/EmptyState.jsx";
 import { CatalogError } from "./components/common/CatalogError.jsx";
 import { ErrorBoundary } from "./components/common/ErrorBoundary.jsx";
 import { rangeLabel } from "./utils/pagination.js";
+import { EDITORS_PICK_ID } from "./utils/summary.js";
 
 export default function App() {
   const { catalog, loading, error, reloadCatalog } = useCatalog();
@@ -37,6 +39,9 @@ export default function App() {
   const resultsLabel = ready
     ? rangeLabel({ total: filteredTools.length, startIndex, endIndex, query: trimmedQuery, showAll, pageSize })
     : "Loading tools...";
+  const showEditorsPick = ready && !askActive && !trimmedQuery && (activeCategory === "all" || activeCategory === EDITORS_PICK_ID);
+  const editorsOnly = showEditorsPick && activeCategory === EDITORS_PICK_ID;
+  const realCategoryCount = categories.filter((c) => c.id !== EDITORS_PICK_ID).length;
   const showModeToggle = ready && filteredTools.length > pageSize;
 
   return (
@@ -46,7 +51,7 @@ export default function App() {
         <a className="skip-link" href="#directory-title">Skip to results</a>
         <Header
           totalTools={ready ? allTools.length : null}
-          totalCategories={ready ? categories.length : null}
+          totalCategories={ready ? realCategoryCount : null}
           onBrandClick={reset}
         />
 
@@ -86,59 +91,64 @@ export default function App() {
                 <div className="recent-panel"><div className="recent-list reserve-row" /></div>
               </section>
             )}
+            {showEditorsPick && <EditorsPick tools={allTools} />}
             {ready && !askActive && !trimmedQuery && activeCategory === "all" && <RecentlyAdded tools={allTools} />}
 
-            <div className="directory-head">
-              <div className="directory-heading">
-                <h2 id="directory-title" tabIndex={-1}>{directoryTitle}</h2>
-                <div className="results-meta">
-                  <p className="results-count" data-testid="results-count" aria-live="polite">
-                    {resultsLabel}
-                  </p>
-                  {showModeToggle && (
-                    <button type="button" className="show-all-btn" onClick={() => setListMode(!showAll)}>
-                      {showAll ? "Use paginated view" : `Show all ${filteredTools.length} tools`}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <SortSelect value={sortId} onChange={setSortId} disabled={!ready} />
-            </div>
-
-            <div
-              className="directory-body"
-              aria-busy={loading ? "true" : undefined}
-              data-filtered-count={ready ? filteredTools.length : ""}
-              data-mounted-count={ready ? visibleTools.length : 0}
-              data-expected-cards={ready ? (showAll ? filteredTools.length : Math.min(pageSize, filteredTools.length)) : 0}
-            >
-              {loading ? (
-                <p className="directory-loading">Loading tools...</p>
-              ) : filteredTools.length === 0 ? (
-                <EmptyState query={query} onReset={reset} />
-              ) : (
-                <>
-                  <div className="tools-grid">
-                    {visibleTools.map((tool) => (
-                      <ToolCard
-                        key={`${tool.index}-${tool.id}`}
-                        tool={tool}
-                        domId={`tool-${tool.index}`}
-                      />
-                    ))}
+            {!editorsOnly && (
+              <>
+              <div className="directory-head">
+                <div className="directory-heading">
+                  <h2 id="directory-title" tabIndex={-1}>{directoryTitle}</h2>
+                  <div className="results-meta">
+                    <p className="results-count" data-testid="results-count" aria-live="polite">
+                      {resultsLabel}
+                    </p>
+                    {showModeToggle && (
+                      <button type="button" className="show-all-btn" onClick={() => setListMode(!showAll)}>
+                        {showAll ? "Use paginated view" : `Show all ${filteredTools.length} tools`}
+                      </button>
+                    )}
                   </div>
-                  {!showAll && (
-                    <DirectoryPagination page={page} totalPages={totalPages} onPage={goToPage} />
-                  )}
-                </>
-              )}
-            </div>
+                </div>
+                <SortSelect value={sortId} onChange={setSortId} disabled={!ready} />
+              </div>
+
+              <div
+                className="directory-body"
+                aria-busy={loading ? "true" : undefined}
+                data-filtered-count={ready ? filteredTools.length : ""}
+                data-mounted-count={ready ? visibleTools.length : 0}
+                data-expected-cards={ready ? (showAll ? filteredTools.length : Math.min(pageSize, filteredTools.length)) : 0}
+              >
+                {loading ? (
+                  <p className="directory-loading">Loading tools...</p>
+                ) : filteredTools.length === 0 ? (
+                  <EmptyState query={query} onReset={reset} />
+                ) : (
+                  <>
+                    <div className="tools-grid">
+                      {visibleTools.map((tool) => (
+                        <ToolCard
+                          key={`${tool.index}-${tool.id}`}
+                          tool={tool}
+                          domId={`tool-${tool.index}`}
+                        />
+                      ))}
+                    </div>
+                    {!showAll && (
+                      <DirectoryPagination page={page} totalPages={totalPages} onPage={goToPage} />
+                    )}
+                  </>
+                )}
+              </div>
+              </>
+            )}
           </div>
         </main>
 
         <Footer
           totalTools={ready ? allTools.length : null}
-          totalCategories={ready ? categories.length : null}
+          totalCategories={ready ? realCategoryCount : null}
         />
       </div>
     </ErrorBoundary>
