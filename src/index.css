@@ -147,7 +147,7 @@ select:-webkit-autofill {
   grid-area: brand;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
   color: var(--text-primary);
   font-weight: 600;
@@ -157,7 +157,7 @@ select:-webkit-autofill {
   text-decoration: none;
 }
 
-.brand img { display: block; width: 20px; height: 20px; }
+.brand img { display: block; width: 32px; height: 32px; flex-shrink: 0; }
 
 .header-counts {
   grid-area: counts;
@@ -1086,6 +1086,7 @@ a.tool-card:hover .tool-external { color: var(--text-primary); }
   }
 
   .brand { font-size: 16px; line-height: 22px; }
+  .brand img { width: 28px; height: 28px; }
   .header-counts { justify-self: start; padding-bottom: 4px; }
   .ask-ai, .recent-section { margin-top: 8px; }
 

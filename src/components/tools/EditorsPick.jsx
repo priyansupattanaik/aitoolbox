@@ -1,31 +1,23 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { ChevronDown, Star } from "lucide-react";
 import { ToolCard } from "./ToolCard.jsx";
-import { groupEditorsPick, readEditorsPickOpen, writeEditorsPickOpen } from "../../utils/summary.js";
+import { groupEditorsPick } from "../../utils/summary.js";
 
 /** "Editor's Pick": hand-picked tools grouped by what they are used for. */
 export function EditorsPick({ tools, forceOpen = false }) {
   const groups = useMemo(() => groupEditorsPick(tools), [tools]);
   const count = useMemo(() => groups.reduce((n, group) => n + group.tools.length, 0), [groups]);
   const panelId = useId();
-  const [open, setOpen] = useState(() => forceOpen || readEditorsPickOpen(globalThis.localStorage));
+  const [open, setOpen] = useState(forceOpen);
 
   useEffect(() => {
-    if (forceOpen) {
-      setOpen(true);
-      return;
-    }
-    setOpen(readEditorsPickOpen(globalThis.localStorage));
+    setOpen(forceOpen);
   }, [forceOpen]);
 
   if (!groups.length) return null;
 
   const toggle = () => {
-    setOpen((prev) => {
-      const next = !prev;
-      writeEditorsPickOpen(globalThis.localStorage, next);
-      return next;
-    });
+    setOpen((prev) => !prev);
   };
 
   return (

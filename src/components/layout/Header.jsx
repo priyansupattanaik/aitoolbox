@@ -5,7 +5,7 @@ export function Header({ totalTools, totalCategories, onBrandClick }) {
     <header className="site-header">
       <div className="site-header-inner">
         <a href="/" className="brand" onClick={(e) => { e.preventDefault(); onBrandClick(); }}>
-          <img src="/favicon.svg" alt="" width="20" height="20" />
+          <img src="/aitoolsbox-logo.svg" alt="" width="32" height="32" />
           <span>AI ToolBox</span>
         </a>
         <p className="header-counts">
