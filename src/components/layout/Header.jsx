@@ -1,4 +1,3 @@
-import React from "react";
 import { SITE_CONFIG } from "../../config/site.js";
 
 export function Header({ totalTools, totalCategories, onBrandClick }) {

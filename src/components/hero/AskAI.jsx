@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import { ToolCard } from "../tools/ToolCard.jsx";
 import { fetchRecommendations } from "../../services/recommendService.js";

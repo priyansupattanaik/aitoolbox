@@ -1,4 +1,3 @@
-import React from "react";
 import { SITE_CONFIG } from "../../config/site.js";
 import { footerCountLabel } from "../../utils/formatters.js";
 

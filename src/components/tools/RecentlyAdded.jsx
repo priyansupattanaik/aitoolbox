@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { recentlyAdded } from "../../utils/summary.js";
 import { formatSheetDate } from "../../utils/formatters.js";

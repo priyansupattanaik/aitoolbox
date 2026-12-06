@@ -1,4 +1,3 @@
-import React from "react";
 import { resolveIcon } from "../../utils/icons.js";
 
 /**

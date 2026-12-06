@@ -1,4 +1,3 @@
-import React from "react";
 import { SORT_OPTIONS } from "../../utils/sort.js";
 
 export function SortSelect({ value, onChange, disabled = false }) {

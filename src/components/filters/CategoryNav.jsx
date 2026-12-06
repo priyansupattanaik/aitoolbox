@@ -1,4 +1,3 @@
-import React from "react";
 
 /**
  * Desktop sidebar or the native selector used below 1024px.
