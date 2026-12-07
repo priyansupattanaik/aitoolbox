@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 import { loadCatalogFromSheet, sheetConfigFromEnv } from "../../src/shared/catalogCore.js";
 
-/** Matches the public browser freshness already advertised by Cache-Control. */
-const FRESH_MS = 60 * 1000;
-/** Matches Netlify-CDN-Cache-Control stale-while-revalidate on the success path. */
+/**
+ * Freshness budget: a sheet edit should reach a reload within about a minute.
+ * Google's CSV export reflects edits within seconds, so the budget is spent here:
+ * this warm-instance memo (15s) + the CDN (s-maxage 20s, then at most one stale
+ * response while it revalidates within 30s). Browsers always revalidate (ETag/304).
+ */
+const FRESH_MS = 15 * 1000;
+/** Last good catalog kept only as a fallback when the sheet cannot be read. */
 const STALE_MS = 600 * 1000;
 
 const securityHeaders = {
@@ -17,8 +22,8 @@ const securityHeaders = {
 };
 
 const successCache = {
-  "Cache-Control": "public, max-age=60",
-  "Netlify-CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+  "Cache-Control": "public, max-age=0, must-revalidate",
+  "Netlify-CDN-Cache-Control": "public, s-maxage=20, stale-while-revalidate=30",
 };
 
 let cached = null;
@@ -48,6 +53,7 @@ function cachedResponse(request, entry, now, stale) {
   const headers = {
     ETag: entry.etag,
     "X-Catalog-Cache": stale ? "stale" : "hit",
+    "X-Catalog-Fetched-At": new Date(entry.fetchedAt ?? entry.at).toISOString(),
     Age: String(Math.max(0, Math.floor((now - entry.at) / 1000))),
   };
   if (stale) {
@@ -68,7 +74,7 @@ async function readCatalog() {
     return null;
   }
   const body = JSON.stringify(catalog);
-  return { at: nowFn(), body, etag: etagFor(body) };
+  return { at: nowFn(), fetchedAt: Date.now(), body, etag: etagFor(body) };
 }
 
 export default async (request) => {
