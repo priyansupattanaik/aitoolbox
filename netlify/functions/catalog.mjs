@@ -4,10 +4,10 @@ import { loadCatalogFromSheet, sheetConfigFromEnv } from "../../src/shared/catal
 /**
  * Freshness budget: a sheet edit should reach a reload within about a minute.
  * Google's CSV export reflects edits within seconds, so the budget is spent here:
- * this warm-instance memo (15s) + the CDN (s-maxage 20s, then at most one stale
- * response while it revalidates within 30s). Browsers always revalidate (ETag/304).
+ * this warm-instance memo (10s) + the CDN (s-maxage 10s, then at most one stale
+ * response while it revalidates within 20s). Browsers always revalidate (ETag/304).
  */
-const FRESH_MS = 15 * 1000;
+const FRESH_MS = 10 * 1000;
 /** Last good catalog kept only as a fallback when the sheet cannot be read. */
 const STALE_MS = 600 * 1000;
 
@@ -23,7 +23,7 @@ const securityHeaders = {
 
 const successCache = {
   "Cache-Control": "public, max-age=0, must-revalidate",
-  "Netlify-CDN-Cache-Control": "public, s-maxage=20, stale-while-revalidate=30",
+  "Netlify-CDN-Cache-Control": "public, s-maxage=10, stale-while-revalidate=20",
 };
 
 let cached = null;
