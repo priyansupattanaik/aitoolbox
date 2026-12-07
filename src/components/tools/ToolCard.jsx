@@ -15,7 +15,7 @@ export function ToolCard({ tool, variant = "card", eyebrow = "", reason = "", pi
   const href = safeHttpUrl(tool?.url || tool?.href);
   const Icon = resolveIcon(tool?.icon);
   const summary = reason || cardSummary(tool || {});
-  const github = tool?.github === true || tool?.github === "true" || tool?.github === 1;
+  const hasGitHub = typeof tool?.github === "string" && /^https?:\/\//i.test((tool.github || "").trim());
   const name = tool?.name || "";
   const host = tool?.host || "";
   const category = tool?.categoryName || tool?.category || "";
@@ -49,7 +49,7 @@ export function ToolCard({ tool, variant = "card", eyebrow = "", reason = "", pi
               ) : (
                 <span className="font-headline text-title-md text-on-surface">{name}</span>
               )}
-              {github && <GitBranch className="w-3.5 h-3.5 text-on-surface-subtle shrink-0" aria-label="GitHub repository" />}
+              {hasGitHub && <GitBranch className="w-3.5 h-3.5 text-on-surface-subtle shrink-0" aria-label="GitHub repository" />}
             </div>
             <div className="font-mono text-mono-sm text-on-surface-subtle truncate mt-xs">{host}</div>
             <p className="font-body text-body-sm text-on-surface-muted mt-md text-pretty">{summary}</p>
@@ -80,7 +80,7 @@ export function ToolCard({ tool, variant = "card", eyebrow = "", reason = "", pi
                 ) : (
                   <span className="font-title text-title-sm text-on-surface truncate">{name}</span>
                 )}
-                {github && <GitBranch className="w-3.5 h-3.5 text-on-surface-subtle shrink-0" aria-label="GitHub repository" />}
+                {hasGitHub && <GitBranch className="w-3.5 h-3.5 text-on-surface-subtle shrink-0" aria-label="GitHub repository" />}
               </div>
               <div className="font-mono text-mono-sm text-on-surface-subtle truncate">{host}</div>
             </div>

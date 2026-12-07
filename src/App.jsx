@@ -160,7 +160,7 @@ export default function App() {
             </div>
 
             {/* Recently added ledger */}
-            <div className="lg:col-span-5">
+            <div className="lg:col-span-5 hidden lg:block">
               {ready && <RecentlyAdded tools={allTools} onViewAllNewest={handleViewAllNewest} variant="ledger" />}
             </div>
           </section>
