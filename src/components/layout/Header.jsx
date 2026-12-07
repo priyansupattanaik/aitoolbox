@@ -1,20 +1,22 @@
 export function Header({ totalTools, totalCategories, onBrandClick }) {
   return (
-    <header className="site-header">
-      <div className="site-header-inner">
-        <a href="/" className="brand" onClick={(e) => { e.preventDefault(); onBrandClick(); }}>
-          <img src="/aitoolsbox-logo.svg" alt="" width="32" height="32" />
-          <span>AI ToolBox</span>
+    <header>
+      <div className="wrap bar">
+        <a
+          href="/"
+          className="brand"
+          onClick={(e) => {
+            e.preventDefault();
+            onBrandClick?.();
+          }}
+        >
+          <img src="/aitoolsbox-logo.svg" alt="AI ToolBox logo" width={26} height={26} />
+          <span className="wordmark">ai toolbox<i>.</i></span>
         </a>
-        <p className="header-counts">
-          {totalTools == null ? "Loading tools" : (
-            <>
-              <span className="header-count">{totalTools}</span> {totalTools === 1 ? "tool" : "tools"}
-              <span className="header-dot" aria-hidden="true"> · </span>
-              <span className="header-count">{totalCategories}</span> {totalCategories === 1 ? "category" : "categories"}
-            </>
-          )}
-        </p>
+        <span className="meta">
+          <b>{totalTools == null ? "—" : totalTools}</b> tools&nbsp;&nbsp;—&nbsp;&nbsp;<b>{totalCategories == null ? "—" : totalCategories}</b> categories
+          <span className="hide-s">&nbsp;&nbsp;—&nbsp;&nbsp;updated 06 dec 2026</span>
+        </span>
       </div>
     </header>
   );

@@ -1,64 +1,27 @@
-import { useId, useMemo, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import React, { useMemo } from "react";
 import { recentlyAdded } from "../../utils/summary.js";
-import { formatSheetDate } from "../../utils/formatters.js";
+import { formatDayMonth } from "../../utils/formatters.js";
 
-/** The five newest tools. Desktop shows the strip. Narrow screens use one disclosure. */
+/** The newest entries as one quiet, internally scrollable strip. */
 export function RecentlyAdded({ tools }) {
-  const recent = useMemo(() => recentlyAdded(tools, 5), [tools]);
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
+  const recent = useMemo(() => recentlyAdded(tools, 4), [tools]);
   if (!recent.length) return null;
+  const day = formatDayMonth(recent[0].added);
 
   return (
-    <section className="recent-section" aria-label="Recently added">
-      <button
-        type="button"
-        className="disclosure-row recent-toggle"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span>Recently added</span>
-        <span className="disclosure-end">
-          <span className="disclosure-cue">{recent.length}</span>
-          <ChevronDown className={`disclosure-chevron${open ? " is-open" : ""}`} size={16} aria-hidden="true" strokeWidth={1.75} />
-        </span>
-      </button>
-      <div id={panelId} className={`recent-panel${open ? " is-open" : ""}`}>
-      <h2 id="recent-title" className="recent-title">Recently added</h2>
-      <ul className="recent-list">
-        {recent.map((tool) => {
-          const dateLabel = tool.added ? formatSheetDate(tool.added) : "";
-          const body = (
-            <>
-              <span className="recent-name">{tool.name}</span>
-              <span className="recent-meta">
-                {tool.host && <span className="recent-host">{tool.host}</span>}
-                {dateLabel && <time dateTime={tool.added}>{dateLabel}</time>}
-              </span>
-            </>
-          );
-          return (
-            <li key={`recent-${tool.index}-${tool.id}`}>
-              {tool.href ? (
-                <a
-                  id={`recent-tool-${tool.index}`}
-                  className="recent-entry"
-                  href={tool.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {body}
-                </a>
-              ) : (
-                <span id={`recent-tool-${tool.index}`} className="recent-entry is-static">{body}</span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      </div>
-    </section>
+    <p className="recent">
+      <span className="lbl">new</span>
+      {day && <span>{day} —</span>}
+      {recent.map((tool, i) => (
+        <React.Fragment key={`recent-${tool.index}-${tool.id}`}>
+          {i > 0 && <span aria-hidden="true">·</span>}
+          {tool.href ? (
+            <a href={tool.href} target="_blank" rel="noopener noreferrer">{tool.name}</a>
+          ) : (
+            <span>{tool.name}</span>
+          )}
+        </React.Fragment>
+      ))}
+    </p>
   );
 }

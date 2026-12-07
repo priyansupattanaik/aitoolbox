@@ -41,6 +41,24 @@ export function formatSheetDate(iso) {
   }
 }
 
+/** Monospace metadata date: "03 Dec 2026". Built from parts so the day never shifts by timezone. */
+export function formatMetaDate(iso) {
+  const valid = validateIsoDate(iso);
+  if (!valid) return "";
+  const [year, month, day] = valid.split("-").map(Number);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${String(day).padStart(2, "0")} ${months[month - 1]} ${year}`;
+}
+
+/** Lowercase day and month for the recently-added strip: "6 dec". */
+export function formatDayMonth(iso) {
+  const valid = validateIsoDate(iso);
+  if (!valid) return "";
+  const [, month, day] = valid.split("-").map(Number);
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  return `${day} ${months[month - 1]}`;
+}
+
 /**
  * Natural language comparison for tool names.
  *

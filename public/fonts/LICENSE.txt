@@ -1,13 +1,24 @@
-IBM Plex Sans
+Fraunces
+Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
+
+Archivo
+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+
+IBM Plex Mono
 Copyright 2017 IBM Corp.
 
-These files are the variable-font subset builds served by Google Fonts
-(fonts.gstatic.com, IBM Plex Sans v23) and were saved on 2026-12-06.
-They are licensed under the SIL Open Font License, Version 1.1.
-The full license text is published at https://openfontlicense.org
-and with the upstream IBM Plex project.
+These files are the variable-font builds from the Google Fonts repository
+(github.com/google/fonts, ofl/ folder), saved on 2026-12-07:
 
-The application uses weights 400, 500, and 600. The files are variable
-fonts covering that range. Only the Latin subset is preloaded.
-Other subsets load when the page contains characters in their unicode-range.
-System fonts remain the fallback.
+  Fraunces[SOFT,WONK,opsz,wght].ttf        axes: opsz 9-144, SOFT 0-100, WONK 0-1, wght 100-900
+  Fraunces-Italic[SOFT,WONK,opsz,wght].ttf same axes, italic
+  Archivo[wdth,wght].ttf                   axes: wdth, wght 100-900
+  IBMPlexMono-Regular.ttf                  weight 400
+
+All three families are licensed under the SIL Open Font License, Version 1.1.
+The full license text is published at https://openfontlicense.org and with each
+upstream project.
+
+The application uses the display serif (Fraunces) for headlines and tool names,
+the grotesque sans (Archivo) for body text, and IBM Plex Mono for metadata.
+System fonts remain the fallback while the files load (font-display: swap).

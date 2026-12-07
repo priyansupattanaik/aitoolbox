@@ -598,7 +598,7 @@ assert.ok(queryKeywords("ローカルで LLM を動かしたい").includes("llm"
 assert.strictEqual(headerCountLabel(1, 1), "1 tool · 1 category");
 assert.strictEqual(headerCountLabel(852, 20), "852 tools · 20 categories");
 assert.strictEqual(footerCountLabel(1, 1), "1 tool across 1 category.");
-assert(!readFileSync("src/components/tools/ToolCard.jsx", "utf8").includes("dangerouslySetInnerHTML"));
+assert(!readFileSync("src/components/tools/ToolRow.jsx", "utf8").includes("dangerouslySetInnerHTML"));
 
 if (savedKey === undefined) delete process.env.NVIDIA_API_KEY;
 else process.env.NVIDIA_API_KEY = savedKey;
@@ -622,12 +622,12 @@ assert.deepStrictEqual(recentlyAdded(recentSample).map((t) => t.name), ["tieB", 
 assert.deepStrictEqual(recentlyAdded(recentSample, 2).map((t) => t.name), ["tieB", "tieA"]);
 assert.deepStrictEqual(recentlyAdded(undefined), []);
 assert.strictEqual(recentSample[0].name, "old", "input must not be mutated");
-const cardSrc = readFileSync("src/components/tools/ToolCard.jsx", "utf8");
-assert(!/<img|SourcePreview|onPointerEnter|sourceScreenshot|isHovered/.test(cardSrc), "tool cards have no hover preview or screenshots");
-const cssSrc = readFileSync("src/index.css", "utf8");
+const cardSrc = readFileSync("src/components/tools/ToolRow.jsx", "utf8");
+assert(!/<img|SourcePreview|onPointerEnter|sourceScreenshot|isHovered/.test(cardSrc), "tool rows have no hover preview or screenshots");
+const cssSrc = readFileSync("src/nocturne.css", "utf8");
 assert(!/tool-source|has-preview|translateY\(-1px\)/.test(cssSrc), "no hover preview or lift CSS");
 assert(!/\.tool-card:hover[^{]*\{[^}]*(?:transform|translate|scale)\s*:/.test(cssSrc), "card hover does not move or scale");
-const descRule = cssSrc.match(/\.tool-card-description \{[^}]*\}/);
+const descRule = cssSrc.match(/\.row \.sum \{[^}]*\}/);
 assert(descRule, "description rule exists");
 assert(/-webkit-line-clamp:\s*2/.test(descRule[0]), "descriptions clamp to two lines");
 assert(/line-clamp:\s*2/.test(descRule[0]), "descriptions use the standard line clamp");

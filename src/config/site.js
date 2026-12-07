@@ -9,5 +9,5 @@ export const SITE_CONFIG = {
   language: "en",
   githubUrl: ENV.GITHUB_REPO_URL,
   description: "Discover AI tools and resources in a curated directory. Search by name, task or category, and explore tools that match your needs.",
-  themeColor: "#0C0C0D",
+  themeColor: "#000000",
 };

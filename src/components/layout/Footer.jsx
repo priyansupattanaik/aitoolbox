@@ -1,28 +1,27 @@
 import { SITE_CONFIG } from "../../config/site.js";
-import { footerCountLabel } from "../../utils/formatters.js";
+import { CountUp } from "../nocturne-motion.tsx";
 
 /**
  * @param {{
- *   totalTools: number,
- *   totalCategories: number
+ *   totalTools: number|null,
+ *   totalCategories: number|null,
+ *   pickCount: number|null
  * }} props
  */
-export function Footer({ totalTools, totalCategories }) {
+export function Footer({ totalTools, totalCategories, pickCount }) {
+  const author = String(SITE_CONFIG.author || "").toUpperCase();
   return (
-    <footer className="site-footer">
-      <div className="footer-content">
-        <div className="footer-meta">
-          <p className="footer-title">{SITE_CONFIG.title}</p>
-          <p className="footer-counts">{totalTools == null ? "Loading the directory." : footerCountLabel(totalTools, totalCategories)}</p>
-          <p className="footer-curation">Curated and maintained by {SITE_CONFIG.author}.</p>
+    <footer className="sitefoot">
+      <div className="wrap">
+        <div className="bigserif" aria-hidden="true">ai toolbox</div>
+        <div className="stats">
+          <span><b><CountUp to={totalTools ?? 852} /></b> tools indexed</span>
+          <span><b>{totalCategories ?? 20}</b> categories</span>
+          <span><b>{pickCount ?? 8}</b> editor’s picks</span>
         </div>
-        <div className="footer-shortcuts">
-          <span className="shortcut-pill">
-            <kbd className="kbd-key">/</kbd> Search
-          </span>
-          <span className="shortcut-pill">
-            <kbd className="kbd-key">Esc</kbd> Clear search
-          </span>
+        <div className="footrow">
+          <span className="c1">CURATED AND MAINTAINED BY {author}</span>
+          <span className="c1">PRESS / TO SEARCH — ESC TO CLEAR</span>
         </div>
       </div>
     </footer>
