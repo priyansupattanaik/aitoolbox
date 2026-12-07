@@ -22,9 +22,17 @@ export function Header({
           className="flex items-center gap-md shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue rounded-sm"
           aria-label="AI ToolBox home"
         >
-          <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" className="shrink-0 w-6 h-6 sm:w-7 sm:h-7">
-            <rect className="logo-sq-a" x="3" y="3" width="14" height="14" rx="4" fill="#0A84FF" fillOpacity="0.92" />
-            <rect className="logo-sq-b" x="11" y="11" width="14" height="14" rx="4" fill="#0A84FF" fillOpacity="0.58" stroke="#000000" strokeWidth="1.2" />
+          <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" className="shrink-0 w-6 h-6 sm:w-7 sm:h-7">
+            <style>{`
+              rect{transform-box:fill-box;transform-origin:center}
+              .logo-a{animation:logo-a 2.8s infinite cubic-bezier(.65,0,.35,1)}
+              .logo-b{animation:logo-b 2.8s infinite cubic-bezier(.65,0,.35,1)}
+              @keyframes logo-a{0%,15%{transform:none;opacity:.35}45%,65%{transform:translate(7px,-3px);opacity:1}95%,100%{transform:none;opacity:.35}}
+              @keyframes logo-b{0%,15%{transform:none;opacity:1}45%,65%{transform:translate(-7px,3px);opacity:.35}95%,100%{transform:none;opacity:1}}
+              @media (prefers-reduced-motion:reduce){.logo-a,.logo-b{animation:none}}
+            `}</style>
+            <rect className="logo-a" x="4" y="9" width="17" height="17" rx="5" fill="#0a84ff" opacity="0.35" />
+            <rect className="logo-b" x="11" y="6" width="17" height="17" rx="5" fill="#0a84ff" />
           </svg>
           <span className="font-headline text-title-md text-on-surface whitespace-nowrap">AI ToolBox</span>
         </a>
