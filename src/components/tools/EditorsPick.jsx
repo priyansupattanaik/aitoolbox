@@ -1,37 +1,84 @@
-import React, { useMemo } from "react";
-import { ToolRow } from "./ToolRow.jsx";
-import { Cascade } from "../nocturne-motion.tsx";
-import { CascadeItem } from "../common/CascadeItem.jsx";
-import { groupEditorsPick } from "../../utils/summary.js";
+import { useEffect, useId, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { ToolCard } from "./ToolCard.jsx";
+import { groupEditorsPick, readEditorsPickOpen, writeEditorsPickOpen } from "../../utils/summary.js";
 
-/** "The Selection": hand-picked tools, grouped by what they are used for. */
-export function EditorsPick({ tools }) {
+function storage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Editor's Pick: hand-picked tools. Subgroups flow together in one responsive
+ * grid (each card carries its subgroup label), so small subgroups never leave
+ * half-empty rows. Collapsible; the visitor's choice is remembered, and picking
+ * Editor's Pick in the category filter always shows it open.
+ *
+ * @param {{ tools: object[], forceOpen?: boolean }} props
+ */
+export function EditorsPick({ tools, forceOpen = false }) {
   const groups = useMemo(() => groupEditorsPick(tools), [tools]);
-  const count = useMemo(() => groups.reduce((n, group) => n + group.tools.length, 0), [groups]);
+  const flat = useMemo(() => groups.flatMap((g) => g.tools.map((tool) => ({ tool, label: g.label }))), [groups]);
+  const panelId = useId();
+  const [saved, setSaved] = useState(() => readEditorsPickOpen(storage()));
+  const open = forceOpen || saved;
 
-  if (!groups.length) return null;
+  useEffect(() => {
+    if (!forceOpen) setSaved(readEditorsPickOpen(storage()));
+  }, [forceOpen]);
+
+  if (!flat.length) return null;
+
+  const toggle = () => {
+    const next = !open;
+    setSaved(next);
+    writeEditorsPickOpen(storage(), next);
+  };
+
+  const heading = (
+    <>
+      <span className="picks-heading">
+        <span className="pickmark" aria-hidden="true">✳</span>
+        <span id="picks-title" className="picks-title">Editor’s Pick</span>
+        <span className="count">{flat.length}</span>
+      </span>
+      <span className="picks-sub">{groups.length} groups · hand-picked</span>
+    </>
+  );
 
   return (
-    <>
-      <div className="sechead">
-        <span className="num">01</span>
-        <h2>The Selection</h2>
-        <span className="n">{`${String(count).padStart(2, "0")} tools · ${groups.length} groups`}</span>
+    <section className={`picks${open ? " is-open" : ""}`} aria-labelledby="picks-title">
+      {forceOpen ? (
+        <div className="picks-toggle is-static">
+          {heading}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="picks-toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={toggle}
+        >
+          {heading}
+          <span className="picks-action">
+            {open ? "Hide" : "Show"}
+            <ChevronDown className={`chev${open ? " is-open" : ""}`} size={16} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        </button>
+      )}
+      <div id={panelId} className={`picks-panel${open ? " is-open" : ""}`} inert={!open}>
+        <div className="picks-inner">
+        <div className="grid picks-grid">
+          {flat.map(({ tool, label }) => (
+            <ToolCard key={`pick-${tool.index}-${tool.id}`} tool={tool} eyebrow={label} pick />
+          ))}
+        </div>
+        </div>
       </div>
-      <Cascade className="picks">
-        {groups.map((group) => (
-          <React.Fragment key={group.label}>
-            <CascadeItem>
-              <p className="group">{group.label}</p>
-            </CascadeItem>
-            {group.tools.map((tool) => (
-              <CascadeItem key={`editors-${tool.index}-${tool.id}`}>
-                <ToolRow tool={tool} pick />
-              </CascadeItem>
-            ))}
-          </React.Fragment>
-        ))}
-      </Cascade>
-    </>
+    </section>
   );
 }

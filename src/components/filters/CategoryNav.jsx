@@ -40,7 +40,7 @@ export function CategoryNav({ mode, categories, activeCategory, onSelectCategory
             disabled={disabled}
             onClick={() => onSelectCategory(EDITORS_PICK_ID)}
           >
-            Editor’s Pick <span className="n">{pick.count}</span>
+            <span className="pickmark" aria-hidden="true">✳</span>Editor’s Pick <span className="n">{pick.count}</span>
           </button>
         )}
         {ordered.map((category) => (
@@ -62,7 +62,7 @@ export function CategoryNav({ mode, categories, activeCategory, onSelectCategory
 
   return (
     <aside className="rail" aria-label="Categories">
-      <h2 className="smallcaps">Contents</h2>
+      <h2 className="rail-title">Categories</h2>
       <button
         type="button"
         className={`cat${activeCategory === "all" ? " active" : ""}`}
@@ -70,7 +70,7 @@ export function CategoryNav({ mode, categories, activeCategory, onSelectCategory
         disabled={disabled}
         onClick={() => onSelectCategory("all")}
       >
-        <span className="cdot" aria-hidden="true" />All tools <span className="lead" /><span className="n">{totalTools ?? ""}</span>
+        <span className="cat-name">All tools</span><span className="n">{totalTools ?? ""}</span>
       </button>
       {pick && (
         <button
@@ -80,12 +80,12 @@ export function CategoryNav({ mode, categories, activeCategory, onSelectCategory
           disabled={disabled}
           onClick={() => onSelectCategory(EDITORS_PICK_ID)}
         >
-          <span className="cdot" aria-hidden="true" />Editor’s Pick <span className="lead" /><span className="n">{pick.count}</span>
+          <span className="cat-name"><span className="pickmark" aria-hidden="true">✳</span>Editor’s Pick</span><span className="n">{pick.count}</span>
         </button>
       )}
       {groups.map((group) => (
         <div className="railgroup" key={group.label}>
-          <p className="smallcaps">{group.label}</p>
+          <p className="rail-group">{group.label}</p>
           {group.items.map((category) => (
             <button
               key={category.id}
@@ -96,7 +96,7 @@ export function CategoryNav({ mode, categories, activeCategory, onSelectCategory
               onClick={() => onSelectCategory(category.id)}
               title={category.description || category.name}
             >
-              <span className="cdot" aria-hidden="true" />{category.name} <span className="lead" /><span className="n">{category.count}</span>
+              <span className="cat-name">{category.name}</span><span className="n">{category.count}</span>
             </button>
           ))}
         </div>

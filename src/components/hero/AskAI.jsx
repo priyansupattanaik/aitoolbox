@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
-import { ToolRow } from "../tools/ToolRow.jsx";
+import { ToolCard } from "../tools/ToolCard.jsx";
 import { fetchRecommendations } from "../../services/recommendService.js";
 import { MAX_QUERY_CHARS, normalizeQuery } from "../../utils/recommendLimits.js";
 
@@ -95,7 +95,7 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
     <section className="askpanel" id={panelId} aria-label="Ask AI">
       <p id={statusId} className="sr-only" role="status" aria-live="polite">{liveText}</p>
       <form className="askform" onSubmit={submit} aria-busy={loading}>
-        <label htmlFor={inputId} className="asklabel smallcaps">Describe what you need</label>
+        <label htmlFor={inputId} className="asklabel">Describe what you need</label>
         <div className="askrow">
           <textarea
             id={inputId}
@@ -115,12 +115,12 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
             }}
           />
           <div className="askactions">
-            <button type="submit" className="askbtn" disabled={!available || loading || tooShort || tooLong}>
-              {loading && <Loader2 size={13} className="askspin" aria-hidden="true" strokeWidth={1.75} />}
+            <button type="submit" className="btn btn--primary askbtn" disabled={!available || loading || tooShort || tooLong}>
+              {loading && <Loader2 size={13} className="spin" aria-hidden="true" strokeWidth={1.75} />}
               {loading ? "Finding tools..." : "Ask AI"}
             </button>
             {(status !== "idle" || text) && (
-              <button type="button" className="askclear" onClick={clear} aria-label="Clear AI request and results">
+              <button type="button" className="icon-btn askclear" onClick={clear} aria-label="Clear AI request and results">
                 <X size={14} aria-hidden="true" strokeWidth={1.75} />
               </button>
             )}
@@ -146,9 +146,9 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
             {resultTitle}
             <span className="n">{results.length}</span>
           </h3>
-          <div className="askslist">
+          <div className="grid askslist">
             {results.map(({ tool, reason }) => (
-              <ToolRow key={`ai-${tool.index}-${tool.id}`} tool={tool} reason={reason} />
+              <ToolCard key={`ai-${tool.index}-${tool.id}`} tool={tool} reason={reason} />
             ))}
           </div>
         </div>

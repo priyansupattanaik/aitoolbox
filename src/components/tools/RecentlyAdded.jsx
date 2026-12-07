@@ -1,27 +1,29 @@
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { recentlyAdded } from "../../utils/summary.js";
-import { formatDayMonth } from "../../utils/formatters.js";
+import { formatSheetDate } from "../../utils/formatters.js";
 
-/** The newest entries as one quiet, internally scrollable strip. */
+/** The newest entries as a wrapping row of links (never truncated mid-word). */
 export function RecentlyAdded({ tools }) {
-  const recent = useMemo(() => recentlyAdded(tools, 4), [tools]);
+  const recent = useMemo(() => recentlyAdded(tools, 5), [tools]);
   if (!recent.length) return null;
-  const day = formatDayMonth(recent[0].added);
+  const day = formatSheetDate(recent[0].added);
 
   return (
-    <p className="recent">
-      <span className="lbl">new</span>
-      {day && <span>{day} —</span>}
-      {recent.map((tool, i) => (
-        <React.Fragment key={`recent-${tool.index}-${tool.id}`}>
-          {i > 0 && <span aria-hidden="true">·</span>}
-          {tool.href ? (
-            <a href={tool.href} target="_blank" rel="noopener noreferrer">{tool.name}</a>
-          ) : (
-            <span>{tool.name}</span>
-          )}
-        </React.Fragment>
-      ))}
-    </p>
+    <section className="recent" aria-label="Recently added">
+      <span className="recent-label">
+        <span className="dot" aria-hidden="true" />New{day ? ` · ${day}` : ""}
+      </span>
+      <ul className="recent-list">
+        {recent.map((tool) => (
+          <li key={`recent-${tool.index}-${tool.id}`}>
+            {tool.href ? (
+              <a className="recent-item" href={tool.href} target="_blank" rel="noopener noreferrer">{tool.name}</a>
+            ) : (
+              <span className="recent-item">{tool.name}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

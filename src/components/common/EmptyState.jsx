@@ -1,21 +1,18 @@
+import { SearchX } from "lucide-react";
+
 /**
- * @param {{
- *   query: string,
- *   onReset: () => void
- * }} props
+ * @param {{ query: string, onReset: () => void }} props
  */
 export function EmptyState({ query, onReset }) {
+  const q = query.trim();
   return (
     <div className="state" role="status">
-      <h2>No matching tools</h2>
+      <SearchX className="state-icon" size={22} strokeWidth={1.5} aria-hidden="true" />
+      <h3>No matching tools</h3>
       <p>
-        {query.trim()
-          ? `Nothing matches “${query.trim()}”. Try a different search or reset your filters.`
-          : "Try a different search or reset your filters."}
+        {q ? `Nothing matches “${q}”. Try a different word, or ask the AI to suggest one.` : "Try a different search or reset your filters."}
       </p>
-      <button type="button" className="statebtn" onClick={onReset}>
-        Reset search and filters
-      </button>
+      <button type="button" className="btn" onClick={onReset}>Reset search and filters</button>
     </div>
   );
 }

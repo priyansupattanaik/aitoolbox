@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Search, X } from "lucide-react";
 
 function isTextEntry(node) {
   if (!node || node.nodeType !== 1) return false;
@@ -52,12 +52,12 @@ export function SearchBar({ query, setQuery, disabled = false, totalTools = null
   }, [setQuery]);
 
   const placeholder = narrow
-    ? `Search ${totalTools ?? 852} tools`
-    : "Search a name, host or category";
+    ? (totalTools ? `Search ${totalTools} tools` : "Search tools")
+    : (totalTools ? `Search ${totalTools} tools by name, host or category` : "Search by name, host or category");
 
   return (
     <div className="search">
-      <span className="glyph" aria-hidden="true">⌕</span>
+      <Search className="glyph" size={18} strokeWidth={1.75} aria-hidden="true" />
       <input
         ref={inputRef}
         id="search-input"

@@ -22,6 +22,19 @@ export const EDITORS_PICK_ID = "editors-pick";
 /** localStorage key for whether the Editor's Pick section is expanded. */
 export const EDITORS_PICK_OPEN_KEY = "aitoolbox:editors-pick-open";
 
+/** First visit: Editor's Pick starts collapsed (a visitor's own choice is remembered). */
+export const EDITORS_PICK_DEFAULT_OPEN = false;
+
+/** Newest real date_added (YYYY-MM-DD) in the catalog, or "" when none is set. */
+export function latestAddedDate(tools) {
+  let latest = "";
+  for (const t of Array.isArray(tools) ? tools : []) {
+    const added = t?.added || "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(added) && added > latest) latest = added;
+  }
+  return latest;
+}
+
 /**
  * Tools tagged for Editor's Pick, grouped by their subgroup label.
  * Groups keep the order they first appear in the sheet; tools keep sheet order.
@@ -44,15 +57,15 @@ export function groupEditorsPick(tools) {
 
 /**
  * Read whether Editor's Pick should start expanded.
- * Missing or unreadable storage defaults to open.
+ * Missing or unreadable storage falls back to `fallback` (collapsed by default).
  */
-export function readEditorsPickOpen(storage) {
+export function readEditorsPickOpen(storage, fallback = EDITORS_PICK_DEFAULT_OPEN) {
   try {
     const value = storage?.getItem?.(EDITORS_PICK_OPEN_KEY);
-    if (value == null) return true;
+    if (value == null) return fallback;
     return value === "1" || value === "true";
   } catch {
-    return true;
+    return fallback;
   }
 }
 

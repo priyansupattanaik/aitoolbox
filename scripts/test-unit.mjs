@@ -7,7 +7,7 @@ import { validateIsoDate, formatSheetDate, sectionKey, compareNames, headerCount
 import { resolveIcon } from "../src/utils/icons.js";
 import { buildCatalog, csvTextToRows, loadCatalogFromSheet, DEFAULT_SHEET, sheetConfigFromEnv, humanizeCategoryId } from "../src/shared/catalogCore.js";
 import { sortTools, SORT_OPTIONS, isSortId } from "../src/utils/sort.js";
-import { cardSummary, groupEditorsPick, recentlyAdded, EDITORS_PICK_OPEN_KEY, readEditorsPickOpen, writeEditorsPickOpen } from "../src/utils/summary.js";
+import { cardSummary, groupEditorsPick, recentlyAdded, latestAddedDate, EDITORS_PICK_OPEN_KEY, EDITORS_PICK_DEFAULT_OPEN, readEditorsPickOpen, writeEditorsPickOpen } from "../src/utils/summary.js";
 import handler, { resetCatalogStateForTests, setCatalogNowForTests } from "../netlify/functions/catalog.mjs";
 import recommendHandler, { resetRecommendStateForTests } from "../netlify/functions/recommend.mjs";
 import {
@@ -598,7 +598,7 @@ assert.ok(queryKeywords("ローカルで LLM を動かしたい").includes("llm"
 assert.strictEqual(headerCountLabel(1, 1), "1 tool · 1 category");
 assert.strictEqual(headerCountLabel(852, 20), "852 tools · 20 categories");
 assert.strictEqual(footerCountLabel(1, 1), "1 tool across 1 category.");
-assert(!readFileSync("src/components/tools/ToolRow.jsx", "utf8").includes("dangerouslySetInnerHTML"));
+assert(!readFileSync("src/components/tools/ToolCard.jsx", "utf8").includes("dangerouslySetInnerHTML"));
 
 if (savedKey === undefined) delete process.env.NVIDIA_API_KEY;
 else process.env.NVIDIA_API_KEY = savedKey;
@@ -622,12 +622,12 @@ assert.deepStrictEqual(recentlyAdded(recentSample).map((t) => t.name), ["tieB", 
 assert.deepStrictEqual(recentlyAdded(recentSample, 2).map((t) => t.name), ["tieB", "tieA"]);
 assert.deepStrictEqual(recentlyAdded(undefined), []);
 assert.strictEqual(recentSample[0].name, "old", "input must not be mutated");
-const cardSrc = readFileSync("src/components/tools/ToolRow.jsx", "utf8");
-assert(!/<img|SourcePreview|onPointerEnter|sourceScreenshot|isHovered/.test(cardSrc), "tool rows have no hover preview or screenshots");
+const cardSrc = readFileSync("src/components/tools/ToolCard.jsx", "utf8");
+assert(!/<img|SourcePreview|onPointerEnter|sourceScreenshot|isHovered/.test(cardSrc), "tool cards have no hover preview or screenshots");
 const cssSrc = readFileSync("src/nocturne.css", "utf8");
 assert(!/tool-source|has-preview|translateY\(-1px\)/.test(cssSrc), "no hover preview or lift CSS");
 assert(!/\.tool-card:hover[^{]*\{[^}]*(?:transform|translate|scale)\s*:/.test(cssSrc), "card hover does not move or scale");
-const descRule = cssSrc.match(/\.row \.sum \{[^}]*\}/);
+const descRule = cssSrc.match(/\.card-sum \{[^}]*\}/);
 assert(descRule, "description rule exists");
 assert(/-webkit-line-clamp:\s*2/.test(descRule[0]), "descriptions clamp to two lines");
 assert(/line-clamp:\s*2/.test(descRule[0]), "descriptions use the standard line clamp");
@@ -854,16 +854,54 @@ const epStorage = {
   getItem: (key) => (epStore.has(key) ? epStore.get(key) : null),
   setItem: (key, value) => { epStore.set(key, String(value)); },
 };
-assert.strictEqual(readEditorsPickOpen(undefined), true, "missing storage defaults to open");
-assert.strictEqual(readEditorsPickOpen(epStorage), true, "empty storage defaults to open");
+assert.strictEqual(EDITORS_PICK_DEFAULT_OPEN, false, "Editor's Pick starts collapsed on a first visit");
+assert.strictEqual(readEditorsPickOpen(undefined), false, "missing storage uses the collapsed default");
+assert.strictEqual(readEditorsPickOpen(epStorage), false, "empty storage uses the collapsed default");
+assert.strictEqual(readEditorsPickOpen(epStorage, true), true, "the fallback can be overridden");
 writeEditorsPickOpen(epStorage, false);
 assert.strictEqual(epStore.get(EDITORS_PICK_OPEN_KEY), "0");
 assert.strictEqual(readEditorsPickOpen(epStorage), false);
 writeEditorsPickOpen(epStorage, true);
 assert.strictEqual(readEditorsPickOpen(epStorage), true);
 const throwingStorage = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
-assert.strictEqual(readEditorsPickOpen(throwingStorage), true);
+assert.strictEqual(readEditorsPickOpen(throwingStorage), false);
 writeEditorsPickOpen(throwingStorage, false);
+
+console.log("Test 18: Freshness and UI consistency...");
+assert.strictEqual(latestAddedDate([{ added: "2026-12-01" }, { added: "" }, { added: "2026-12-06" }, { added: "2026-1-9" }]), "2026-12-06");
+assert.strictEqual(latestAddedDate(undefined), "");
+{
+  const catalogSrc = readFileSync("netlify/functions/catalog.mjs", "utf8");
+  const browserMaxAge = Number(catalogSrc.match(/"Cache-Control": "public, max-age=(\d+)/)?.[1]);
+  assert.strictEqual(browserMaxAge, 0, "browsers must revalidate the catalog on every load");
+  const sMaxAge = Number(catalogSrc.match(/s-maxage=(\d+)/)?.[1]);
+  const swr = Number(catalogSrc.match(/stale-while-revalidate=(\d+)/)?.[1]);
+  const fresh = Number(catalogSrc.match(/const FRESH_MS = (\d+) \* 1000/)?.[1]);
+  assert(sMaxAge + swr + fresh <= 70, `sheet edits must reach the site in about a minute (got ${sMaxAge}+${swr}+${fresh}s)`);
+  const svc = readFileSync("src/services/catalogService.js", "utf8");
+  assert(/cache:\s*"no-cache"/.test(svc), "the client revalidates instead of trusting its HTTP cache");
+  const hook = readFileSync("src/hooks/useCatalog.js", "utf8");
+  assert(/visibilitychange/.test(hook) && /"focus"/.test(hook), "the client refreshes when the tab comes back");
+  for (const file of ["src/components/layout/Header.jsx", "src/components/layout/Footer.jsx", "src/components/hero/SearchBar.jsx", "src/App.jsx"]) {
+    const text = readFileSync(file, "utf8");
+    assert(!/\b(?:852|06 dec 2026)\b|\?\? ?(?:852|20|8)\b/i.test(text), `${file} must not hard-code catalog numbers or dates`);
+  }
+  assert(!existsSync("src/components/tools/ToolRow.jsx"), "one card component is used everywhere");
+  for (const file of ["src/App.jsx", "src/components/tools/EditorsPick.jsx", "src/components/hero/AskAI.jsx"]) {
+    assert(readFileSync(file, "utf8").includes("<ToolCard"), `${file} uses the shared ToolCard`);
+  }
+  assert(!/whileInView|Cascade/.test(readFileSync("src/App.jsx", "utf8") + readFileSync("src/components/tools/EditorsPick.jsx", "utf8")), "directory content is never hidden behind scroll-triggered animation");
+  const css = readFileSync("src/nocturne.css", "utf8");
+  const body = css.slice(css.indexOf("/* ---------- base"));
+  const rawFontSizes = [...body.matchAll(/font-size:\s*([0-9.]+px)/g)].map((m) => m[1]).filter((v) => v !== "16px" && v !== "24px");
+  assert.deepStrictEqual(rawFontSizes, [], "font sizes come from the type scale tokens");
+  const tokenSizes = [...css.matchAll(/--fs-(\d+):\s*(\d+)px/g)].map((m) => Number(m[2]));
+  assert(Math.min(...tokenSizes) >= 12, "no text smaller than 12px");
+  const ep = readFileSync("src/components/tools/EditorsPick.jsx", "utf8");
+  assert(/aria-expanded=\{open\}/.test(ep) && /aria-controls=\{panelId\}/.test(ep), "Editor's Pick toggle is an accessible disclosure");
+  assert(/writeEditorsPickOpen/.test(ep) && /forceOpen/.test(ep), "Editor's Pick persists its state and opens when picked in the filter");
+  assert(/\.grid\{[^}]*auto-fill/.test(css), "cards share one responsive grid");
+}
 
 console.log("Test 7: Live sheet via Netlify Function handler...");
 const res = await handler(new Request("http://localhost/api/catalog"));

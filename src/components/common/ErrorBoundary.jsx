@@ -23,12 +23,12 @@ export class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <main className="error-fallback-view">
-          <div className="error-fallback-card status-card" role="alert">
-            <AlertTriangle size={20} className="alert-icon" aria-hidden="true" strokeWidth={1.75} />
+        <main className="error-view">
+          <div className="state state--panel" role="alert">
+            <AlertTriangle size={20} className="state-icon" aria-hidden="true" strokeWidth={1.75} />
             <h1>Something went wrong</h1>
             <p>Reload the page to try again.</p>
-            <button type="button" className="error-action-btn" onClick={this.handleReset}>
+            <button type="button" className="btn btn--primary" onClick={this.handleReset}>
               Reload
             </button>
           </div>

@@ -1,4 +1,5 @@
 import React from "react";
+import { Sparkles } from "lucide-react";
 import { useCatalog } from "./hooks/useCatalog.js";
 import { useCatalogDirectory } from "./hooks/useCatalogDirectory.js";
 import { Header } from "./components/layout/Header.jsx";
@@ -7,22 +8,22 @@ import { SearchBar } from "./components/hero/SearchBar.jsx";
 import { AskAI } from "./components/hero/AskAI.jsx";
 import { CategoryNav } from "./components/filters/CategoryNav.jsx";
 import { SortSelect } from "./components/filters/SortSelect.jsx";
-import { ToolRow } from "./components/tools/ToolRow.jsx";
+import { ToolCard } from "./components/tools/ToolCard.jsx";
 import { DirectoryPagination } from "./components/tools/DirectoryPagination.jsx";
 import { EditorsPick } from "./components/tools/EditorsPick.jsx";
 import { RecentlyAdded } from "./components/tools/RecentlyAdded.jsx";
 import { EmptyState } from "./components/common/EmptyState.jsx";
 import { CatalogError } from "./components/common/CatalogError.jsx";
 import { ErrorBoundary } from "./components/common/ErrorBoundary.jsx";
-import { CascadeItem } from "./components/common/CascadeItem.jsx";
-import { Cascade, FadeRise, MaskedLines, Thread } from "./components/nocturne-motion.tsx";
-import { EDITORS_PICK_ID } from "./utils/summary.js";
+import { FadeRise, MaskedLines } from "./components/nocturne-motion.tsx";
+import { EDITORS_PICK_ID, latestAddedDate } from "./utils/summary.js";
+import { rangeLabel } from "./utils/pagination.js";
 
 export default function App() {
-  const { catalog, loading, error, reloadCatalog } = useCatalog();
+  const { catalog, loading, refreshing, error, syncedAt, reloadCatalog, refreshCatalog } = useCatalog();
   const {
     query, setQuery, activeCategory, selectCategory, sortId, setSortId,
-    categories, allTools, filteredTools, visibleTools,
+    categories, activeCategoryMeta, allTools, filteredTools, visibleTools,
     page, totalPages, startIndex, endIndex, showAll, goToPage, resetDiscovery, setListMode, pageSize,
   } = useCatalogDirectory(catalog);
   const [askActive, setAskActive] = React.useState(false);
@@ -38,30 +39,36 @@ export default function App() {
 
   const ready = Boolean(catalog);
   const totalTools = ready ? allTools.length : null;
-  const realCategoryCount = categories.filter((category) => category.id !== EDITORS_PICK_ID).length;
+  const realCategoryCount = ready ? categories.filter((category) => category.id !== EDITORS_PICK_ID).length : null;
   const pickCount = ready ? allTools.reduce((n, tool) => n + (tool.editorsPick ? 1 : 0), 0) : null;
+  const latestAdded = ready ? latestAddedDate(allTools) : "";
   const trimmedQuery = query.trim();
   const showEditorsPick = ready && !askActive && !trimmedQuery && (activeCategory === "all" || activeCategory === EDITORS_PICK_ID);
   const editorsOnly = showEditorsPick && activeCategory === EDITORS_PICK_ID;
   const showModeToggle = ready && filteredTools.length > pageSize;
-  const first = filteredTools.length === 0 ? 0 : startIndex + 1;
-  const last = endIndex;
-  const indexNumber = showEditorsPick ? "02" : "01";
+  const directoryTitle = trimmedQuery ? "Search results" : activeCategoryMeta?.name || "All tools";
+  const resultsLabel = ready
+    ? rangeLabel({ total: filteredTools.length, startIndex, endIndex, query: trimmedQuery, showAll, pageSize })
+    : "Loading…";
 
   return (
     <ErrorBoundary>
       <div className="shell">
-        <a className="skip-link" href="#tools-directory">Skip to tools</a>
+        <a className="skip-link" href="#directory">Skip to tools</a>
         <Header
           totalTools={totalTools}
-          totalCategories={ready ? realCategoryCount : null}
+          totalCategories={realCategoryCount}
+          latestAdded={latestAdded}
           onBrandClick={reset}
+          onRefresh={ready ? refreshCatalog : undefined}
+          refreshing={refreshing}
+          syncedAt={syncedAt}
         />
 
-        <main className="wrap" id="tools-directory">
-          <section className="hero">
+        <main className="wrap" id="main">
+          <section className="hero" aria-label="Introduction">
             <FadeRise slot={0}>
-              <p className="kicker smallcaps">a curated index — no sponsors, no rankings</p>
+              <p className="kicker">A curated index · no sponsors, no rankings</p>
             </FadeRise>
 
             <MaskedLines
@@ -75,28 +82,27 @@ export default function App() {
 
             <FadeRise slot={1}>
               <p className="lede">
-                A quiet, carefully kept index of AI tools, agent frameworks and developer resources —{" "}
-                <b>every entry links to its own site</b>. Search a name, choose from the contents, or describe a job and ask the AI.
+                A carefully kept index of AI tools, agent frameworks and developer resources.{" "}
+                <b>Every entry links to its own site.</b> Search by name, browse by category, or describe a job and ask the AI.
               </p>
             </FadeRise>
 
             <FadeRise slot={2}>
               <SearchBar query={query} setQuery={setQuery} disabled={!ready} totalTools={totalTools} />
-            </FadeRise>
-
-            <FadeRise slot={3} className="quiet">
-              <p className="ask">
-                Can’t name it?{" "}
+              <div className="hero-actions">
                 <button
                   type="button"
+                  className={`btn${askOpen ? " is-active" : ""}`}
                   aria-expanded={askOpen}
                   aria-controls="ask-panel"
                   onClick={() => setAskOpen((value) => !value)}
+                  disabled={!ready}
                 >
-                  Describe the job → Ask AI
+                  <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {askOpen ? "Close Ask AI" : "Describe a job · Ask AI"}
                 </button>
-              </p>
-              <RecentlyAdded tools={allTools} />
+                {ready && <RecentlyAdded tools={allTools} />}
+              </div>
             </FadeRise>
 
             <AskAI
@@ -106,20 +112,18 @@ export default function App() {
               open={askOpen}
               panelId="ask-panel"
             />
-
-            <CategoryNav
-              mode="chips"
-              categories={categories}
-              activeCategory={activeCategory}
-              onSelectCategory={selectCategory}
-              totalTools={totalTools}
-              disabled={!ready}
-            />
           </section>
 
-          <Thread />
+          <CategoryNav
+            mode="chips"
+            categories={categories}
+            activeCategory={activeCategory}
+            onSelectCategory={selectCategory}
+            totalTools={totalTools}
+            disabled={!ready}
+          />
 
-          <div className="layout">
+          <div className="layout" id="directory">
             <CategoryNav
               mode="rail"
               categories={categories}
@@ -129,21 +133,20 @@ export default function App() {
               disabled={!ready}
             />
 
-            <section aria-label="Directory">
-              {showEditorsPick && <EditorsPick tools={allTools} />}
+            <div className="content">
+              {showEditorsPick && <EditorsPick tools={allTools} forceOpen={editorsOnly} />}
 
               {!editorsOnly && (
-                <>
-                  <div className="sechead" style={{ marginTop: showEditorsPick ? 44 : 0 }}>
-                    <span className="num">{indexNumber}</span>
-                    <h2 id="directory-title" tabIndex={-1}>The Index</h2>
-                    <span className="n" data-testid="results-count" aria-live="polite">
-                      {`${first}–${last} / ${filteredTools.length}`}
-                    </span>
-                    <div className="headtools">
+                <section className="index" aria-labelledby="directory-title">
+                  <div className="sechead">
+                    <div className="sechead-title">
+                      <h2 id="directory-title" tabIndex={-1}>{directoryTitle}</h2>
+                      <span className="count" data-testid="results-count" aria-live="polite">{resultsLabel}</span>
+                    </div>
+                    <div className="sechead-tools">
                       {showModeToggle && (
-                        <button type="button" className="showall" onClick={() => setListMode(!showAll)}>
-                          {showAll ? "Use paginated view" : `Show all ${filteredTools.length} tools`}
+                        <button type="button" className="btn btn--ghost" onClick={() => setListMode(!showAll)}>
+                          {showAll ? "Paginate" : `Show all ${filteredTools.length}`}
                         </button>
                       )}
                       <SortSelect value={sortId} onChange={setSortId} disabled={!ready} />
@@ -158,39 +161,31 @@ export default function App() {
                     data-expected-cards={ready ? (showAll ? filteredTools.length : Math.min(pageSize, filteredTools.length)) : 0}
                   >
                     {!ready ? (
-                      <p className="loading">Loading tools...</p>
+                      <div className="grid" aria-hidden="true">
+                        {Array.from({ length: 6 }, (_, i) => <div className="card card--skeleton" key={i} />)}
+                      </div>
                     ) : filteredTools.length === 0 ? (
                       <EmptyState query={query} onReset={reset} />
                     ) : (
                       <>
-                        <Cascade className="index">
-                          <ul className="indexlist">
-                            {visibleTools.map((tool, i) => (
-                              <li key={`${tool.index}-${tool.id}`}>
-                                <CascadeItem>
-                                  <ToolRow tool={tool} number={startIndex + i + 1} />
-                                </CascadeItem>
-                              </li>
-                            ))}
-                          </ul>
-                        </Cascade>
+                        <div className="grid">
+                          {visibleTools.map((tool) => (
+                            <ToolCard key={`${tool.index}-${tool.id}`} tool={tool} />
+                          ))}
+                        </div>
                         {!showAll && (
                           <DirectoryPagination page={page} totalPages={totalPages} onPage={goToPage} />
                         )}
                       </>
                     )}
                   </div>
-                </>
+                </section>
               )}
-            </section>
+            </div>
           </div>
         </main>
 
-        <Footer
-          totalTools={totalTools}
-          totalCategories={ready ? realCategoryCount : null}
-          pickCount={pickCount}
-        />
+        <Footer totalTools={totalTools} totalCategories={realCategoryCount} pickCount={pickCount} />
       </div>
     </ErrorBoundary>
   );
