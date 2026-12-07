@@ -11,6 +11,9 @@
     "test": "node scripts/test-unit.mjs"
   },
   "dependencies": {
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
     "framer-motion": "^15.0.1",
     "lucide-react": "^1.55.0",
     "react": "^19.3.0",

@@ -23,7 +23,7 @@ Priyansu Pattanaik
 - Tailwind CSS 4
 - Netlify Functions for `/api/catalog` and `/api/recommend`
 - NVIDIA NIM for Ask AI, called only from the recommendation function
-- IBM Plex Sans, self-hosted
+- Space Grotesk, Geist and Space Mono, self-hosted via Fontsource
 
 ## Architecture
 

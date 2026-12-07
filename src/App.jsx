@@ -1,5 +1,4 @@
 import React from "react";
-import { Sparkles } from "lucide-react";
 import { useCatalog } from "./hooks/useCatalog.js";
 import { useCatalogDirectory } from "./hooks/useCatalogDirectory.js";
 import { Header } from "./components/layout/Header.jsx";
@@ -8,16 +7,15 @@ import { SearchBar } from "./components/hero/SearchBar.jsx";
 import { AskAI } from "./components/hero/AskAI.jsx";
 import { CategoryNav } from "./components/filters/CategoryNav.jsx";
 import { SortSelect } from "./components/filters/SortSelect.jsx";
+import { MobileCategoryDrawer } from "./components/filters/MobileCategoryDrawer.jsx";
+import { RecentlyAdded } from "./components/tools/RecentlyAdded.jsx";
 import { ToolCard } from "./components/tools/ToolCard.jsx";
 import { DirectoryPagination } from "./components/tools/DirectoryPagination.jsx";
-import { EditorsPick } from "./components/tools/EditorsPick.jsx";
-import { RecentlyAdded } from "./components/tools/RecentlyAdded.jsx";
 import { EmptyState } from "./components/common/EmptyState.jsx";
 import { CatalogError } from "./components/common/CatalogError.jsx";
 import { ErrorBoundary } from "./components/common/ErrorBoundary.jsx";
-import { FadeRise, MaskedLines } from "./components/nocturne-motion.tsx";
-import { EDITORS_PICK_ID, latestAddedDate } from "./utils/summary.js";
 import { rangeLabel } from "./utils/pagination.js";
+import { EDITORS_PICK_ID, latestAddedDate } from "./utils/summary.js";
 
 export default function App() {
   const { catalog, loading, refreshing, error, syncedAt, reloadCatalog, refreshCatalog } = useCatalog();
@@ -26,12 +24,32 @@ export default function App() {
     categories, activeCategoryMeta, allTools, filteredTools, visibleTools,
     page, totalPages, startIndex, endIndex, showAll, goToPage, resetDiscovery, setListMode, pageSize,
   } = useCatalogDirectory(catalog);
+
+  const [mode, setMode] = React.useState("search"); // "search" | "ai"
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [askActive, setAskActive] = React.useState(false);
-  const [askOpen, setAskOpen] = React.useState(false);
 
   const reset = () => {
     resetDiscovery();
-    setAskOpen(false);
+    setMode("search");
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  const handleAskAI = () => {
+    setMode("ai");
+    // bring input into view
+    setTimeout(() => {
+      const el = document.getElementById("ask-ai-input") || document.querySelector("#ask-panel input");
+      el?.focus?.();
+      el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }, 50);
+  };
+
+  const handleViewAllNewest = () => {
+    selectCategory("all");
+    setSortId("newest");
+    setListMode(false);
+    goToPage(1);
     window.scrollTo({ top: 0, behavior: "auto" });
   };
 
@@ -39,153 +57,210 @@ export default function App() {
 
   const ready = Boolean(catalog);
   const totalTools = ready ? allTools.length : null;
-  const realCategoryCount = ready ? categories.filter((category) => category.id !== EDITORS_PICK_ID).length : null;
-  const pickCount = ready ? allTools.reduce((n, tool) => n + (tool.editorsPick ? 1 : 0), 0) : null;
+  const realCategoryCount = ready ? categories.filter((c) => c.id !== EDITORS_PICK_ID).length : null;
   const latestAdded = ready ? latestAddedDate(allTools) : "";
   const trimmedQuery = query.trim();
-  const showEditorsPick = ready && !askActive && !trimmedQuery && (activeCategory === "all" || activeCategory === EDITORS_PICK_ID);
-  const editorsOnly = showEditorsPick && activeCategory === EDITORS_PICK_ID;
-  const showModeToggle = ready && filteredTools.length > pageSize;
-  const directoryTitle = trimmedQuery ? "Search results" : activeCategoryMeta?.name || "All tools";
+  const directoryTitle = trimmedQuery
+    ? `Search: “${trimmedQuery}”`
+    : activeCategoryMeta?.name || "All Resources";
   const resultsLabel = ready
     ? rangeLabel({ total: filteredTools.length, startIndex, endIndex, query: trimmedQuery, showAll, pageSize })
     : "Loading…";
 
+  const isUnfilteredAll = activeCategory === "all" && !trimmedQuery;
+  const showSpotlight = ready && isUnfilteredAll && !showAll && visibleTools.length >= 3;
+  const spotlightItems = showSpotlight ? visibleTools.slice(0, 3) : [];
+  const indexItems = showSpotlight ? visibleTools.slice(3) : visibleTools;
+
+  const showModeToggle = ready && filteredTools.length > pageSize;
+
   return (
     <ErrorBoundary>
-      <div className="shell">
+      <div className="min-h-screen flex flex-col bg-surface">
         <a className="skip-link" href="#directory">Skip to tools</a>
         <Header
           totalTools={totalTools}
           totalCategories={realCategoryCount}
-          latestAdded={latestAdded}
           onBrandClick={reset}
-          onRefresh={ready ? refreshCatalog : undefined}
-          refreshing={refreshing}
-          syncedAt={syncedAt}
+          onAskAI={handleAskAI}
+          onCategoryDrawer={() => setDrawerOpen(true)}
         />
 
-        <main className="wrap" id="main">
-          <section className="hero" aria-label="Introduction">
-            <FadeRise slot={0}>
-              <p className="kicker">A curated index · no sponsors, no rankings</p>
-            </FadeRise>
-
-            <MaskedLines
-              lines={[
-                "Every tool,",
-                <React.Fragment key="second-line">
-                  <span className="it">hand-picked</span><span className="dot">.</span>
-                </React.Fragment>,
-              ]}
-            />
-
-            <FadeRise slot={1}>
-              <p className="lede">
-                A carefully kept index of AI tools, agent frameworks and developer resources.{" "}
-                <b>Every entry links to its own site.</b> Search by name, browse by category, or describe a job and ask the AI.
-              </p>
-            </FadeRise>
-
-            <FadeRise slot={2}>
-              <SearchBar query={query} setQuery={setQuery} disabled={!ready} totalTools={totalTools} />
-              <div className="hero-actions">
-                <button
-                  type="button"
-                  className={`btn${askOpen ? " is-active" : ""}`}
-                  aria-expanded={askOpen}
-                  aria-controls="ask-panel"
-                  onClick={() => setAskOpen((value) => !value)}
-                  disabled={!ready}
-                >
-                  <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
-                  {askOpen ? "Close Ask AI" : "Describe a job · Ask AI"}
-                </button>
-                {ready && <RecentlyAdded tools={allTools} />}
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-lg sm:px-xl lg:px-2xl">
+          {/* Masthead */}
+          <section className="py-2xl border-b border-border-hairline grid grid-cols-1 lg:grid-cols-12 gap-2xl items-start">
+            <div className="lg:col-span-7 flex flex-col gap-xl">
+              <div>
+                <h1 className="font-display text-display-md-mobile lg:text-display-md text-on-surface text-balance">
+                  {totalTools != null
+                    ? `${totalTools} AI tools, agent frameworks, and developer resources.`
+                    : "Loading AI tools, agent frameworks, and developer resources."}
+                </h1>
+                <p className="font-body text-body-md text-on-surface-muted mt-sm max-w-prose text-pretty">
+                  One structured index across GitHub, research labs, and independent studios. Freely accessible and continuously updated.
+                </p>
               </div>
-            </FadeRise>
 
-            <AskAI
-              tools={allTools}
-              available={ready}
-              onActiveChange={setAskActive}
-              open={askOpen}
-              panelId="ask-panel"
-            />
+              <div className="flex flex-col gap-md">
+                {/* Mode switcher */}
+                <div className="inline-flex self-start p-xs rounded-md bg-surface-elevated border border-border-hairline" role="tablist" aria-label="Discovery mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === "search"}
+                    onClick={() => setMode("search")}
+                    className={
+                      mode === "search"
+                        ? "px-lg py-xs rounded-sm font-label text-label-md bg-surface-container-high text-on-surface transition-colors duration-120"
+                        : "px-lg py-xs rounded-sm font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors duration-120"
+                    }
+                  >
+                    Search Directory
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === "ai"}
+                    onClick={() => setMode("ai")}
+                    className={
+                      mode === "ai"
+                        ? "inline-flex items-center gap-xs px-lg py-xs rounded-sm font-label text-label-md bg-surface-container-high text-on-surface transition-colors duration-120"
+                        : "inline-flex items-center gap-xs px-lg py-xs rounded-sm font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors duration-120"
+                    }
+                  >
+                    <span className="inline-flex items-center gap-xs">
+                      <svg className="w-3.5 h-3.5 text-brand-blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <polyline points="4 17 10 11 4 5" />
+                        <line x1="12" y1="19" x2="20" y2="19" />
+                      </svg>
+                      Ask AI
+                    </span>
+                    <span className="font-mono text-mono-sm text-on-surface-subtle ml-xs hidden sm:inline">NIM</span>
+                  </button>
+                </div>
+
+                {/* Search panel */}
+                {mode === "search" && (
+                  <div>
+                    <SearchBar query={query} setQuery={setQuery} disabled={!ready} totalTools={totalTools} />
+                  </div>
+                )}
+
+                {/* Ask AI panel */}
+                {mode === "ai" && (
+                  <AskAI
+                    tools={allTools}
+                    available={ready}
+                    onActiveChange={setAskActive}
+                    open={true}
+                    panelId="ask-panel"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Recently added ledger */}
+            <div className="lg:col-span-5">
+              {ready && <RecentlyAdded tools={allTools} onViewAllNewest={handleViewAllNewest} variant="ledger" />}
+            </div>
           </section>
 
-          <CategoryNav
-            mode="chips"
-            categories={categories}
-            activeCategory={activeCategory}
-            onSelectCategory={selectCategory}
-            totalTools={totalTools}
-            disabled={!ready}
-          />
+          {/* Mobile recently added strip */}
+          {ready && (
+            <div className="lg:hidden mt-lg">
+              <RecentlyAdded tools={allTools} onViewAllNewest={handleViewAllNewest} variant="strip" />
+            </div>
+          )}
 
-          <div className="layout" id="directory">
+          {/* Category navigation */}
+          {ready && (
             <CategoryNav
-              mode="rail"
               categories={categories}
               activeCategory={activeCategory}
               onSelectCategory={selectCategory}
               totalTools={totalTools}
               disabled={!ready}
             />
+          )}
 
-            <div className="content">
-              {showEditorsPick && <EditorsPick tools={allTools} forceOpen={editorsOnly} />}
+          {/* Directory controls */}
+          {ready && (
+            <div className="py-lg flex flex-col sm:flex-row sm:items-center justify-between gap-md border-b border-border-hairline">
+              <div className="flex flex-wrap items-baseline gap-md">
+                <h2 id="directory-title" className="font-headline text-headline-md text-on-surface" tabIndex={-1}>
+                  {directoryTitle}
+                </h2>
+                <span id="results-count" className="font-mono text-mono-sm text-on-surface-subtle tabular-nums" aria-live="polite">
+                  {resultsLabel}
+                </span>
+              </div>
 
-              {!editorsOnly && (
-                <section className="index" aria-labelledby="directory-title">
-                  <div className="sechead">
-                    <div className="sechead-title">
-                      <h2 id="directory-title" tabIndex={-1}>{directoryTitle}</h2>
-                      <span className="count" data-testid="results-count" aria-live="polite">{resultsLabel}</span>
-                    </div>
-                    <div className="sechead-tools">
-                      {showModeToggle && (
-                        <button type="button" className="btn btn--ghost" onClick={() => setListMode(!showAll)}>
-                          {showAll ? "Paginate" : `Show all ${filteredTools.length}`}
-                        </button>
-                      )}
-                      <SortSelect value={sortId} onChange={setSortId} disabled={!ready} />
-                    </div>
-                  </div>
-
-                  <div
-                    className="directory-body"
-                    aria-busy={loading ? "true" : undefined}
-                    data-filtered-count={ready ? filteredTools.length : ""}
-                    data-mounted-count={ready ? visibleTools.length : 0}
-                    data-expected-cards={ready ? (showAll ? filteredTools.length : Math.min(pageSize, filteredTools.length)) : 0}
+              <div className="flex items-center gap-md flex-wrap">
+                {showModeToggle && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center justify-center px-md py-xs rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-sm transition-colors duration-120 hover:bg-surface-container-high hover:border-border-strong"
+                    onClick={() => setListMode(!showAll)}
                   >
-                    {!ready ? (
-                      <div className="grid" aria-hidden="true">
-                        {Array.from({ length: 6 }, (_, i) => <div className="card card--skeleton" key={i} />)}
-                      </div>
-                    ) : filteredTools.length === 0 ? (
-                      <EmptyState query={query} onReset={reset} />
-                    ) : (
-                      <>
-                        <div className="grid">
-                          {visibleTools.map((tool) => (
-                            <ToolCard key={`${tool.index}-${tool.id}`} tool={tool} />
-                          ))}
-                        </div>
-                        {!showAll && (
-                          <DirectoryPagination page={page} totalPages={totalPages} onPage={goToPage} />
-                        )}
-                      </>
-                    )}
-                  </div>
-                </section>
-              )}
+                    {showAll ? "Paginate" : `Show all ${filteredTools.length}`}
+                  </button>
+                )}
+                <SortSelect value={sortId} onChange={setSortId} disabled={!ready} />
+              </div>
             </div>
+          )}
+
+          {/* Spotlight + index */}
+          <div id="directory" className="py-lg">
+            {!ready ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-0 border-b border-border-hairline">
+                {Array.from({ length: 3 }, (_, i) => (
+                  <div key={i} className="p-xl bg-surface-elevated animate-pulse h-48" />
+                ))}
+              </div>
+            ) : filteredTools.length === 0 ? (
+              <EmptyState query={query} onReset={reset} onAskAI={() => setMode("ai")} />
+            ) : (
+              <>
+                {showSpotlight && (
+                  <section aria-label="Featured resources" className="grid grid-cols-1 md:grid-cols-3 border-b border-border-hairline md:divide-x divide-y md:divide-y-0 divide-border-hairline">
+                    {spotlightItems.map((tool) => (
+                      <ToolCard key={`spot-${tool.index}-${tool.id}`} tool={tool} variant="spotlight" />
+                    ))}
+                  </section>
+                )}
+
+                <section aria-label="Directory index">
+                  <ul className="grid grid-cols-1 md:grid-cols-2 border-b border-border-hairline">
+                    {indexItems.map((tool, idx) => (
+                      <ToolCard
+                        key={`${tool.index}-${tool.id}`}
+                        tool={tool}
+                        variant="entry"
+                        className={idx % 2 === 1 ? "md:border-l md:border-border-hairline" : ""}
+                      />
+                    ))}
+                  </ul>
+                </section>
+
+                {!showAll && (
+                  <DirectoryPagination page={page} totalPages={totalPages} onPage={goToPage} />
+                )}
+              </>
+            )}
           </div>
         </main>
 
-        <Footer totalTools={totalTools} totalCategories={realCategoryCount} pickCount={pickCount} />
+        <Footer totalTools={totalTools} totalCategories={realCategoryCount} />
+
+        <MobileCategoryDrawer
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          categories={categories}
+          activeCategory={activeCategory}
+          onSelectCategory={selectCategory}
+          totalTools={totalTools}
+        />
       </div>
     </ErrorBoundary>
   );

@@ -8,15 +8,7 @@ function isTextEntry(node) {
   return Boolean(node.isContentEditable);
 }
 
-/**
- * @param {{
- *   query: string,
- *   setQuery: (q: string) => void,
- *   disabled?: boolean,
- *   totalTools?: number|null
- * }} props
- */
-export function SearchBar({ query, setQuery, disabled = false, totalTools = null }) {
+export function SearchBar({ query, setQuery, disabled = false, totalTools = null, placeholder }) {
   const inputRef = useRef(null);
   const [narrow, setNarrow] = useState(false);
 
@@ -51,42 +43,54 @@ export function SearchBar({ query, setQuery, disabled = false, totalTools = null
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [setQuery]);
 
-  const placeholder = narrow
-    ? (totalTools ? `Search ${totalTools} tools` : "Search tools")
-    : (totalTools ? `Search ${totalTools} tools by name, host or category` : "Search by name, host or category");
+  const resolvedPlaceholder =
+    placeholder ||
+    (narrow
+      ? totalTools
+        ? "Search tools, repos, or categories..."
+        : "Search tools, repos, or categories..."
+      : totalTools
+        ? `Search by tool name, keyword, GitHub repo, or category...`
+        : "Search by tool name, keyword, GitHub repo, or category...");
 
   return (
-    <div className="search">
-      <Search className="glyph" size={18} strokeWidth={1.75} aria-hidden="true" />
+    <form
+      role="search"
+      onSubmit={(e) => e.preventDefault()}
+      className="relative flex items-center w-full bg-surface-elevated border border-border-strong rounded-md transition-colors duration-120 focus-within:border-brand-blue"
+    >
+      <Search className="w-4 h-4 text-on-surface-subtle ml-lg shrink-0" aria-hidden="true" />
       <input
         ref={inputRef}
         id="search-input"
         type="search"
         value={query}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         autoComplete="off"
-        spellCheck="false"
-        aria-label="Search tools by name, description or category"
+        spellCheck={false}
+        aria-label="Search AI ToolBox"
         disabled={disabled}
         onChange={(e) => setQuery(e.target.value)}
+        className="w-full bg-transparent border-0 text-on-surface placeholder:text-on-surface-subtle font-body text-body-md px-md py-md focus:ring-0 focus:outline-none"
       />
-      {query ? (
+      {!narrow && !query && (
+        <span className="hidden sm:inline-flex items-center px-sm py-xs mr-md rounded-sm bg-surface-container border border-border-hairline font-mono text-mono-sm text-on-surface-subtle">
+          /
+        </span>
+      )}
+      {query && (
         <button
           type="button"
-          className="clear"
-          aria-label="Clear search query"
+          aria-label="Clear search"
           onClick={() => {
             setQuery("");
             inputRef.current?.focus();
           }}
+          className="inline-flex items-center justify-center px-md py-sm mr-xs rounded-sm text-on-surface-muted hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
         >
-          <X size={14} aria-hidden="true" strokeWidth={1.75} />
+          <X className="w-4 h-4" />
         </button>
-      ) : (
-        <span className="kbd" aria-hidden="true">
-          <kbd>/</kbd><kbd>esc</kbd>
-        </span>
       )}
-    </div>
+    </form>
   );
 }

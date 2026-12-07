@@ -1,21 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
-import { ToolCard } from "../tools/ToolCard.jsx";
 import { fetchRecommendations } from "../../services/recommendService.js";
 import { MAX_QUERY_CHARS, normalizeQuery } from "../../utils/recommendLimits.js";
+import { safeHttpUrl } from "../../utils/url.js";
+import { cardSummary } from "../../utils/summary.js";
+import { resolveIcon } from "../../utils/icons.js";
 
-/**
- * Catalog assistance behind the hero's "Ask AI" button. Collapsing keeps the
- * request, input and results; the trigger lives in the hero.
- *
- * @param {{
- *   tools: Array<{ id: string, index: number }>,
- *   onActiveChange?: (active: boolean) => void,
- *   available?: boolean,
- *   open?: boolean,
- *   panelId?: string
- * }} props
- */
 export function AskAI({ tools, onActiveChange, available = true, open = false, panelId = "ask-panel" }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState("idle");
@@ -55,7 +45,7 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
           : "";
 
   const submit = async (event) => {
-    event.preventDefault();
+    event?.preventDefault?.();
     if (loading || !prepared.ok) return;
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
@@ -87,66 +77,74 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
     setStatus("idle");
   };
 
+  const fillPrompt = (prompt) => {
+    setText(prompt);
+  };
+
   if (!open) return null;
 
   const resultTitle = results.length === 1 ? "Suggested tool" : "Suggested tools";
 
   return (
-    <section className="askpanel" id={panelId} aria-label="Ask AI">
-      <p id={statusId} className="sr-only" role="status" aria-live="polite">{liveText}</p>
-      <form className="askform" onSubmit={submit} aria-busy={loading}>
-        <label htmlFor={inputId} className="asklabel">Describe what you need</label>
-        <div className="askrow">
-          <textarea
-            id={inputId}
-            className="askinput"
-            rows={1}
-            value={text}
-            placeholder="Edit a video, or summarize a PDF"
-            disabled={!available}
-            aria-describedby={`${hintId} ${statusId}`}
-            onChange={(e) => {
-              const next = e.target.value;
-              if ([...next].length > 800) return;
-              setText(next);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.isComposing) submit(e);
-            }}
-          />
-          <div className="askactions">
-            <button type="submit" className="btn btn--primary askbtn" disabled={!available || loading || tooShort || tooLong}>
-              {loading && <Loader2 size={13} className="spin" aria-hidden="true" strokeWidth={1.75} />}
-              {loading ? "Finding tools..." : "Ask AI"}
-            </button>
-            {(status !== "idle" || text) && (
-              <button type="button" className="icon-btn askclear" onClick={clear} aria-label="Clear AI request and results">
-                <X size={14} aria-hidden="true" strokeWidth={1.75} />
-              </button>
-            )}
-          </div>
-        </div>
-        <p id={hintId} className="askhint">
-          <span>Recommendations are selected from this directory.</span>
-          <span>{length}/{MAX_QUERY_CHARS}</span>
-        </p>
+    <section id={panelId} aria-label="Ask AI" className="mt-md flex flex-col gap-md">
+      <form className="flex flex-col sm:flex-row gap-sm" onSubmit={submit} aria-busy={loading}>
+        <input
+          id={inputId}
+          type="text"
+          aria-label="Describe what you want to accomplish"
+          placeholder="e.g. I need a tool that can run language models locally on my computer."
+          value={text}
+          disabled={!available}
+          onChange={(e) => {
+            const next = e.target.value;
+            if ([...next].length > MAX_QUERY_CHARS) return;
+            setText(next);
+          }}
+          className="flex-1 bg-surface-elevated border border-brand-blue-border rounded-md px-lg py-md text-on-surface placeholder:text-on-surface-subtle font-body text-body-md focus:border-brand-blue focus:ring-0 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={!available || loading || tooShort || tooLong}
+          className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-brand-blue text-on-brand-blue font-label text-label-md transition-colors duration-120 hover:bg-on-brand-blue-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue shrink-0 disabled:opacity-50"
+        >
+          {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+          <span>{loading ? "Finding tools..." : "Find tools"}</span>
+        </button>
       </form>
+      <div className="flex flex-wrap items-center gap-sm">
+        <span className="font-mono text-mono-sm text-on-surface-subtle">Try:</span>
+        <button
+          type="button"
+          onClick={() => fillPrompt("I need a tool that can run language models locally on my computer.")}
+          className="px-md py-xs rounded-sm bg-surface-container border border-border-hairline text-on-surface-muted font-label text-label-sm hover:text-on-surface hover:border-border-strong transition-colors duration-120"
+        >
+          Run LLMs locally
+        </button>
+        <button
+          type="button"
+          onClick={() => fillPrompt("Build a multi-agent workflow with Python and tool calling.")}
+          className="px-md py-xs rounded-sm bg-surface-container border border-border-hairline text-on-surface-muted font-label text-label-sm hover:text-on-surface hover:border-border-strong transition-colors duration-120"
+        >
+          Python multi-agent workflow
+        </button>
+      </div>
+      <p id={hintId} className="font-mono text-mono-sm text-on-surface-subtle">
+        Recommendations are selected from this directory. {length}/{MAX_QUERY_CHARS}
+      </p>
+      <p id={statusId} className="sr-only" role="status" aria-live="polite">{liveText}</p>
 
       {(loading || status === "error" || (status === "done" && results.length === 0)) && (
-        <div className="askstatus" aria-hidden="true">
+        <div className="text-body-sm text-on-surface-muted">
           {loading && "Finding tools..."}
-          {status === "error" && <span className="askerror">{error}</span>}
+          {status === "error" && <span className="text-error">{error}</span>}
           {status === "done" && results.length === 0 && "No tool in this directory matches that yet. Try describing it differently."}
         </div>
       )}
 
       {status === "done" && results.length > 0 && (
-        <div className="askresults">
-          <h3>
-            {resultTitle}
-            <span className="n">{results.length}</span>
-          </h3>
-          <div className="grid askslist">
+        <div className="pt-md border-t border-border-hairline">
+          <div className="font-mono text-mono-sm text-on-brand-blue-dim mb-sm">{results.length} catalog recommendations via NVIDIA NIM</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-md">
             {results.map(({ tool, reason }) => (
               <ToolCard key={`ai-${tool.index}-${tool.id}`} tool={tool} reason={reason} />
             ))}
