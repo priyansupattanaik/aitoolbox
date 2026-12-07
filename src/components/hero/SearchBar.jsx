@@ -71,7 +71,7 @@ export function SearchBar({ query, setQuery, disabled = false, totalTools = null
         aria-label="Search AI ToolBox"
         disabled={disabled}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full bg-transparent border-0 text-on-surface placeholder:text-on-surface-subtle font-body text-body-md px-md py-md focus:ring-0 focus:outline-none"
+        className="flex-1 min-w-0 bg-transparent border-0 text-on-surface placeholder:text-on-surface-subtle font-body text-body-md px-md py-md focus:ring-0 focus:outline-none"
       />
       {!narrow && !query && (
         <span className="hidden sm:inline-flex items-center px-sm py-xs mr-md rounded-sm bg-surface-container border border-border-hairline font-mono text-mono-sm text-on-surface-subtle">

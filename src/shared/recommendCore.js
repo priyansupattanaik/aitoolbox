@@ -243,7 +243,21 @@ export function parseModelJson(content) {
   try {
     value = JSON.parse(text);
   } catch {
-    return null;
+    // Some models append a stray trailing brace. Trim only trailing braces,
+    // never prose, so embedded JSON in surrounding text still fails.
+    let candidate = text;
+    let parsed = false;
+    while (candidate.length > 2 && candidate.endsWith("}")) {
+      candidate = candidate.slice(0, -1).trimEnd();
+      try {
+        value = JSON.parse(candidate);
+        parsed = true;
+        break;
+      } catch {
+        // keep trimming
+      }
+    }
+    if (!parsed) return null;
   }
   if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.picks)) return null;
   return value.picks;

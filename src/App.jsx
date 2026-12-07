@@ -135,7 +135,6 @@ export default function App() {
                       </svg>
                       Ask AI
                     </span>
-                    <span className="font-mono text-mono-sm text-on-surface-subtle ml-xs hidden sm:inline">NIM</span>
                   </button>
                 </div>
 

@@ -143,7 +143,7 @@ export function AskAI({ tools, onActiveChange, available = true, open = false, p
 
       {status === "done" && results.length > 0 && (
         <div className="pt-md border-t border-border-hairline">
-          <div className="font-mono text-mono-sm text-on-brand-blue-dim mb-sm">{results.length} catalog recommendations via NVIDIA NIM</div>
+          <div className="font-mono text-mono-sm text-on-brand-blue-dim mb-sm">{results.length} catalog recommendations</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-md">
             {results.map(({ tool, reason }) => (
               <ToolCard key={`ai-${tool.index}-${tool.id}`} tool={tool} reason={reason} />
