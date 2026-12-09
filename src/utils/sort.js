@@ -2,6 +2,7 @@ import { compareNames } from "./formatters.js";
 
 /** Sort options. Every option sorts on a real field from the sheet row. */
 export const SORT_OPTIONS = [
+  { id: "relevance", label: "Best match" },
   { id: "name-asc", label: "Name (A–Z)" },
   { id: "name-desc", label: "Name (Z–A)" },
   { id: "newest", label: "Newest added" },
@@ -35,6 +36,9 @@ const COMPARATORS = {
   category: (a, b) => emptyLast(a.categoryName, b.categoryName, compareNames) || byName(a, b),
   source: (a, b) => emptyLast(a.source, b.source, compareNames) || byName(a, b),
   "github-first": (a, b) => Number(Boolean(b.github)) - Number(Boolean(a.github)) || byName(a, b),
+  // "relevance" is applied by the directory hook, which owns the search scores.
+  // Without those scores it falls back to name order, never to an unstable order.
+  relevance: byName,
 };
 
 /** Returns a new sorted array; the input is never mutated. */

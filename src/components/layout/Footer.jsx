@@ -1,13 +1,10 @@
-export function Footer({ totalTools, totalCategories }) {
+export function Footer() {
   return (
     <footer className="border-t border-border-hairline">
-      <div className="max-w-[1440px] mx-auto px-lg sm:px-xl lg:px-2xl py-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-md">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-xs sm:gap-md">
-          <span className="font-headline text-title-sm text-on-surface shrink-0 whitespace-nowrap">AI ToolBox</span>
-          <span className="font-mono text-mono-sm text-on-surface-subtle">Catalog synced via Google Sheets · Ask AI</span>
-        </div>
-        <span className="font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-          {totalTools != null ? `${totalTools} resources` : "…"} · Freely accessible
+      <div className="max-w-[1280px] mx-auto px-lg sm:px-xl lg:px-2xl py-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+        <span className="font-headline text-title-sm text-on-surface shrink-0 whitespace-nowrap">AI ToolBox</span>
+        <span className="font-body text-body-sm text-on-surface-subtle">
+          A directory of AI tools and resources. Free to browse, no sign-in.
         </span>
       </div>
     </footer>

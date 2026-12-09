@@ -4,6 +4,7 @@ import { hostFromUrl, safeHttpUrl } from "../utils/url.js";
 import { EDITORS_PICK_ID } from "../utils/summary.js";
 import { DEFAULT_SORT, isSortId, sortTools } from "../utils/sort.js";
 import { PAGE_SIZE, paginate } from "../utils/pagination.js";
+import { matchTool, prepareSearch } from "../utils/search.js";
 
 function readSortFromUrl() {
   if (typeof window === "undefined") return DEFAULT_SORT;
@@ -11,9 +12,23 @@ function readSortFromUrl() {
   return isSortId(value) ? value : DEFAULT_SORT;
 }
 
+function clampedHash(hash, groups) {
+  let decoded = "";
+  try {
+    decoded = decodeURIComponent(hash.replace(/^#/, ""));
+  } catch {
+    decoded = "";
+  }
+  const isKnown = decoded === EDITORS_PICK_ID || groups.some((group) => group.category.id === decoded);
+  return isKnown ? decoded : "all";
+}
+
 /**
  * Filtering (category + search) and sorting for the directory.
  * Category is kept in the URL hash and the sort in ?sort= so views are shareable.
+ *
+ * There is one search implementation for the whole app (see utils/search.js):
+ * the task shortcuts, the search box and the empty-state recovery all use it.
  *
  * @param {object|null} catalog
  */
@@ -26,16 +41,22 @@ export function useCatalogDirectory(catalog) {
   const focusResults = useRef(false);
 
   const setQuery = useCallback((value) => {
-    setQueryState(value);
+    const next = String(value ?? "");
+    setQueryState(next);
     setPage(1);
+    // A typed query switches the default name order to best match. An explicit
+    // sort choice is never overwritten, and clearing the query returns to A–Z.
+    setSortIdState((current) => {
+      if (next.trim() && current === DEFAULT_SORT) return "relevance";
+      if (!next.trim() && current === "relevance") return DEFAULT_SORT;
+      return current;
+    });
   }, []);
 
   useEffect(() => {
     if (!catalog?.groups) return undefined;
     const handleHash = () => {
-      const hash = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-      const isKnown = hash === EDITORS_PICK_ID || catalog.groups.some((group) => group.category.id === hash);
-      const next = isKnown ? hash : "all";
+      const next = clampedHash(window.location.hash, catalog.groups);
       setActiveCategory((prev) => {
         if (prev !== next) setPage(1);
         return next;
@@ -70,8 +91,11 @@ export function useCatalogDirectory(catalog) {
     setPage(1);
     setShowAll(false);
     setActiveCategory("all");
-    const base = window.location.pathname + window.location.search;
-    window.history.replaceState(null, "", base);
+    setSortIdState(DEFAULT_SORT);
+    const params = new URLSearchParams(window.location.search);
+    params.delete("sort");
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
   }, []);
 
   const setListMode = useCallback((all) => {
@@ -90,7 +114,15 @@ export function useCatalogDirectory(catalog) {
       }))
       .sort((a, b) => compareNames(a.name, b.name));
     const picks = catalog.groups.reduce((n, g) => n + g.tools.filter((t) => t.editorsPick).length, 0);
-    if (picks) list.unshift({ id: EDITORS_PICK_ID, name: "Editor's Pick", description: "Hand-picked open-source tools, grouped by use", count: picks });
+    if (picks) {
+      list.unshift({
+        id: EDITORS_PICK_ID,
+        name: "Editor's Picks",
+        description: "Hand-picked tools from the directory, grouped by use",
+        count: picks,
+        curated: true,
+      });
+    }
     return list;
   }, [catalog]);
 
@@ -116,7 +148,7 @@ export function useCatalogDirectory(catalog) {
     return list;
   }, [catalog]);
 
-  const sanitizedQuery = query.trim().toLowerCase();
+  const prepared = useMemo(() => prepareSearch(query), [query]);
 
   const filteredTools = useMemo(() => {
     const matches = [];
@@ -124,11 +156,17 @@ export function useCatalogDirectory(catalog) {
       if (activeCategory === EDITORS_PICK_ID) {
         if (!tool.editorsPick) continue;
       } else if (activeCategory !== "all" && tool.category !== activeCategory) continue;
-      if (sanitizedQuery && !tool.searchText.includes(sanitizedQuery)) continue;
-      matches.push(tool);
+      const verdict = matchTool(tool, prepared);
+      if (!verdict.match) continue;
+      matches.push({ tool, score: verdict.score });
     }
-    return sortTools(matches, sortId);
-  }, [allTools, activeCategory, sanitizedQuery, sortId]);
+    if ((prepared.tokens.length || prepared.task) && sortId === "relevance") {
+      return matches
+        .sort((a, b) => b.score - a.score || compareNames(a.tool.name, b.tool.name) || (a.tool.index ?? 0) - (b.tool.index ?? 0))
+        .map((row) => row.tool);
+    }
+    return sortTools(matches.map((row) => row.tool), sortId);
+  }, [allTools, activeCategory, prepared, sortId]);
 
   const pageSlice = useMemo(() => paginate(filteredTools, page, PAGE_SIZE), [filteredTools, page]);
 

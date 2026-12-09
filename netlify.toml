@@ -3,6 +3,10 @@
   publish = "dist"
 
 [build.environment]
+  # Vite 8 needs Node 20.19+ or 22.12+. Pin 22 so the build does not follow an older site default.
+  NODE_VERSION = "22"
+  # Playwright is a devDependency for local browser tests. Do not download browsers during the site build.
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
   SECRETS_SCAN_OMIT_KEYS = "NIM_MODEL,VITE_GITHUB_REPO_URL,VITE_SITE_AUTHOR,VITE_SITE_TITLE,SHEET_ID,TOOLS_GID,CATEGORIES_GID"
 
 [functions]

@@ -1,6 +1,4 @@
-import { Terminal } from "lucide-react";
-
-import { Layers } from "lucide-react";
+import { Layers, Sparkles } from "lucide-react";
 
 export function Header({
   totalTools,
@@ -11,8 +9,8 @@ export function Header({
   askActive = false,
 }) {
   return (
-    <header className="sticky top-0 z-30 bg-surface border-b border-border-hairline">
-      <div className="max-w-[1440px] mx-auto px-lg sm:px-xl lg:px-2xl h-14 sm:h-16 flex items-center justify-between gap-sm sm:gap-lg">
+    <header className="site-header sticky top-0 z-30 bg-surface border-b border-border-hairline">
+      <div className="max-w-[1280px] mx-auto px-lg sm:px-xl lg:px-2xl h-14 sm:h-16 flex items-center justify-between gap-sm sm:gap-lg">
         <a
           href="#"
           onClick={(e) => {
@@ -37,26 +35,24 @@ export function Header({
           <span className="font-headline text-title-md text-on-surface whitespace-nowrap">AI ToolBox</span>
         </a>
 
-        <div className="flex items-center gap-lg shrink-0">
-          <span className="hidden md:inline-flex items-center gap-sm font-mono text-mono-sm text-on-surface-subtle tabular-nums">
-            <span className="w-1.5 h-1.5 rounded-full bg-brand-blue" aria-hidden="true" />
-            {totalTools != null ? `${totalTools} resources` : "Loading…"} · {totalCategories != null ? `${totalCategories} categories` : "…"}
-          </span>
+        <div className="flex items-center gap-sm sm:gap-md shrink-0">
           <button
             type="button"
             onClick={onAskAI}
-            className="inline-flex items-center justify-center gap-sm px-lg py-sm rounded-md bg-brand-blue-dim border border-brand-blue-border text-on-brand-blue-dim font-label text-label-md transition-colors duration-120 hover:bg-brand-blue hover:text-on-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+            aria-pressed={askActive}
+            className="inline-flex items-center justify-center gap-sm px-md sm:px-lg py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md transition-colors duration-120 hover:border-brand-blue-border hover:text-on-brand-blue-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
           >
-            <Terminal className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Ask AI</span>
+            <Sparkles className="w-4 h-4 text-brand-blue" aria-hidden="true" />
+            <span>Ask AI</span>
           </button>
           <button
             type="button"
             onClick={onCategoryDrawer}
             aria-label="Browse all categories"
-            className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-border-hairline text-on-surface"
+            className="md:hidden inline-flex items-center gap-xs h-9 px-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-sm"
           >
             <Layers className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Categories</span>
           </button>
         </div>
       </div>

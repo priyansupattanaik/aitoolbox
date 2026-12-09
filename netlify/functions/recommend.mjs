@@ -2,8 +2,9 @@ import { loadCatalogFromSheet, sheetConfigFromEnv } from "../../src/shared/catal
 import {
   DEFAULT_NIM_MODEL,
   PROMPT_VERSION,
-  buildCompactCatalog,
+  analyzeRequirements,
   buildMessages,
+  buildTieredCatalog,
   callNim,
   createRateLimiter,
   flattenCatalog,
@@ -109,6 +110,7 @@ export default async (request, context = {}) => {
   if (!loaded.tools?.length) return json(502, { error: FAILED });
 
   const model = (process.env.NIM_MODEL || "").trim() || DEFAULT_NIM_MODEL;
+  const requirements = analyzeRequirements(q.query);
   if (!catalogHasConstraintSupport(q.query, loaded.tools)) {
     logEvent({
       status: 200,
@@ -118,61 +120,24 @@ export default async (request, context = {}) => {
       eligible: loaded.tools.length,
       accepted: 0,
       provider: "not-called",
+      outcome: "abstained-unsupported-requirement",
+      required: requirements.required,
+      preferred: requirements.preferred,
       constraint: "abstain",
     });
     return json(200, { picks: [] });
   }
   const compactStarted = Date.now();
-  const compact = buildCompactCatalog(loaded.tools, q.query);
+  const compact = buildTieredCatalog(loaded.tools, q.query);
   const compactMs = Date.now() - compactStarted;
   const result = await callNim({
     apiKey,
     model,
-    messages: buildMessages(q.query, compact.text),
+    messages: buildMessages(q.query, compact.text, requirements),
     fetchImpl: context.fetchImpl,
   });
 
-  if (!result.ok) {
-    logEvent({
-      status: result.status === 504 ? 504 : 502,
-      model,
-      ms: result.ms,
-      compactMs,
-      cache: loaded.cache,
-      candidates: compact.included,
-      eligible: compact.total,
-      contextChars: compact.text.length,
-      provider: "failed",
-    });
-    // callNim uses 504 for its own timeout. The public response stays 502 so the browser shows the retry message.
-    return json(502, { error: FAILED });
-  }
-
-  const parsed = parseModelJson(result.content);
-  if (!parsed) {
-    logEvent({ status: 502, model, ms: result.ms, cache: loaded.cache, candidates: compact.included, contextChars: compact.text.length, provider: "malformed" });
-    return json(502, { error: FAILED });
-  }
-  const verdict = validatePicks(parsed, compact.candidates);
-  if (!verdict.ok) {
-    logEvent({
-      status: 502,
-      model,
-      ms: result.ms,
-      cache: loaded.cache,
-      candidates: compact.included,
-      contextChars: compact.text.length,
-      accepted: 0,
-      rejected: verdict.rejected,
-      provider: "ungrounded",
-      promptTokens: result.usage?.promptTokens ?? null,
-      completionTokens: result.usage?.completionTokens ?? null,
-    });
-    return json(502, { error: FAILED });
-  }
-  const constrained = applyRequestConstraints(q.query, verdict.picks, compact.candidates);
-  logEvent({
-    status: 200,
+  const baseLog = {
     model,
     ms: result.ms,
     compactMs,
@@ -180,9 +145,47 @@ export default async (request, context = {}) => {
     candidates: compact.included,
     eligible: compact.total,
     contextChars: compact.text.length,
+    strategy: compact.strategy,
+    required: requirements.required,
+    preferred: requirements.preferred,
+    excluded: requirements.excluded,
+  };
+
+  if (!result.ok) {
+    // Provider failure is reported separately from a validation failure. The
+    // public body stays simple, so no upstream detail reaches the browser.
+    logEvent({ ...baseLog, status: 502, provider: "failed", outcome: result.kind || "upstream" });
+    return json(502, { error: FAILED });
+  }
+
+  const parsed = parseModelJson(result.content);
+  if (!parsed) {
+    logEvent({ ...baseLog, status: 502, provider: "malformed", outcome: "invalid-json" });
+    return json(502, { error: FAILED });
+  }
+  const verdict = validatePicks(parsed, compact.candidates);
+  if (!verdict.ok) {
+    logEvent({
+      ...baseLog,
+      status: 502,
+      accepted: 0,
+      rejected: verdict.rejected,
+      provider: "ungrounded",
+      outcome: "validation",
+      promptTokens: result.usage?.promptTokens ?? null,
+      completionTokens: result.usage?.completionTokens ?? null,
+    });
+    return json(502, { error: FAILED });
+  }
+  const constrained = applyRequestConstraints(q.query, verdict.picks, compact.candidates);
+  logEvent({
+    ...baseLog,
+    status: 200,
     accepted: constrained.picks.length,
-    rejected: verdict.rejected + (verdict.picks.length - constrained.picks.length),
+    rejected: verdict.rejected + constrained.dropped,
+    regrounded: verdict.regrounded || 0,
     provider: "ok",
+    outcome: constrained.picks.length ? "recommended" : parsed.length === 0 ? "no-match" : "abstained-after-filter",
     constraint: constrained.required.length ? "filtered" : "none",
     promptTokens: result.usage?.promptTokens ?? null,
     completionTokens: result.usage?.completionTokens ?? null,

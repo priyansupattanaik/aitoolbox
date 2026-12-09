@@ -8,21 +8,36 @@
     "build": "vite build",
     "preview": "vite preview",
     "sheet:check": "node scripts/sheet-check.mjs",
-    "test": "node scripts/test-unit.mjs"
+    "test": "node scripts/test-unit.mjs && node scripts/test-render.mjs",
+    "test:render": "node scripts/test-render.mjs"
   },
   "dependencies": {
     "@fontsource/geist": "^5.3.1",
     "@fontsource/space-grotesk": "^5.3.1",
     "@fontsource/space-mono": "^5.3.1",
-    "framer-motion": "^15.0.1",
     "lucide-react": "^1.55.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.2",
+    "playwright": "^1.65.2",
     "tailwindcss": "^4.3.3",
     "vite": "^8.3.3"
-  }
+  },
+  "description": "AI ToolBox is a curated directory of AI tools, agent projects, and developer resources. It is published at [https://aitoolsbox.netlify.app](https://aitoolsbox.netlify.app).",
+  "main": "vite.config.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/priyansupattanaik/aitoolbox.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/priyansupattanaik/aitoolbox/issues"
+  },
+  "homepage": "https://github.com/priyansupattanaik/aitoolbox#readme"
 }

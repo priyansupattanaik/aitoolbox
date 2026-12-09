@@ -1,155 +1,191 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Loader2, X } from "lucide-react";
-import { fetchRecommendations } from "../../services/recommendService.js";
-import { MAX_QUERY_CHARS, normalizeQuery } from "../../utils/recommendLimits.js";
-import { safeHttpUrl } from "../../utils/url.js";
+import { Loader2, Sparkles, X } from "lucide-react";
+import { useMemo } from "react";
+import { AskAIResults } from "./AskAIResults.jsx";
 import { cardSummary } from "../../utils/summary.js";
-import { resolveIcon } from "../../utils/icons.js";
+import { safeHttpUrl } from "../../utils/url.js";
+import { matchTool, prepareSearch } from "../../utils/search.js";
 
-export function AskAI({ tools, onActiveChange, available = true, open = false, panelId = "ask-panel" }) {
-  const [text, setText] = useState("");
-  const [status, setStatus] = useState("idle");
-  const [error, setError] = useState("");
-  const [picks, setPicks] = useState([]);
-  const controllerRef = useRef(null);
-  const requestSeq = useRef(0);
-  const inputId = useId();
-  const hintId = useId();
-  const statusId = useId();
-
-  useEffect(() => () => controllerRef.current?.abort(), []);
-  useEffect(() => {
-    onActiveChange?.(status !== "idle");
-  }, [status, onActiveChange]);
-
+/**
+ * Ask AI panel: results and recovery only. The one discovery input lives in
+ * SearchBar, so the page never shows a second text field.
+ *
+ * It stays mounted while directory search is shown, so finished results survive
+ * a mode switch.
+ */
+export function AskAI({
+  tools = [],
+  open = false,
+  panelId = "ask-panel",
+  status = "idle",
+  error = "",
+  picks = [],
+  submittedQuery = "",
+  pendingQuery = "",
+  query = "",
+  available = true,
+  onRetry,
+  onCancel,
+  onClear,
+  onUseSearch,
+}) {
   const toolById = useMemo(() => new Map(tools.map((tool) => [tool.id, tool])), [tools]);
   const results = useMemo(
     () => picks.map((pick) => ({ tool: toolById.get(pick.id), reason: pick.reason })).filter((row) => row.tool),
     [picks, toolById]
   );
 
-  const prepared = normalizeQuery(text);
-  const length = prepared.length;
-  const tooShort = length < 3;
-  const tooLong = length > MAX_QUERY_CHARS;
+  // Honest fallback: ordinary directory matches, computed in the browser and
+  // labelled as such. They are never presented as AI recommendations.
+  const fallback = useMemo(() => {
+    if (status !== "error" || !submittedQuery) return [];
+    const prepared = prepareSearch(submittedQuery);
+    if (!prepared.tokens.length) return [];
+    return tools
+      .map((tool) => ({ tool, verdict: matchTool(tool, prepared) }))
+      .filter((row) => row.verdict.match && safeHttpUrl(row.tool.url || row.tool.href))
+      .sort((a, b) => b.verdict.score - a.verdict.score)
+      .slice(0, 3);
+  }, [status, submittedQuery, tools]);
+
   const loading = status === "loading";
-
-  const liveText = loading
-    ? "Finding tools..."
-    : status === "error"
-      ? error
-      : status === "done" && results.length === 0
-        ? "No tool in this directory matches that yet. Try describing it differently."
-        : status === "done" && results.length > 0
-          ? `Suggested ${results.length} ${results.length === 1 ? "tool" : "tools"}.`
-          : "";
-
-  const submit = async (event) => {
-    event?.preventDefault?.();
-    if (loading || !prepared.ok) return;
-    const seq = requestSeq.current + 1;
-    requestSeq.current = seq;
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    setStatus("loading");
-    setError("");
-    try {
-      const { picks: next } = await fetchRecommendations(text, controller.signal);
-      if (requestSeq.current !== seq) return;
-      setPicks(next);
-      setStatus("done");
-    } catch (err) {
-      if (requestSeq.current !== seq) return;
-      if (err?.name === "AbortError") return;
-      setPicks([]);
-      setError(err?.message || "Something went wrong. Please try again.");
-      setStatus("error");
-    }
-  };
-
-  const clear = () => {
-    requestSeq.current += 1;
-    controllerRef.current?.abort();
-    setText("");
-    setPicks([]);
-    setError("");
-    setStatus("idle");
-  };
-
-  const fillPrompt = (prompt) => {
-    setText(prompt);
-  };
-
-  if (!open) return null;
-
-  const resultTitle = results.length === 1 ? "Suggested tool" : "Suggested tools";
+  const edited = Boolean(submittedQuery) && query.trim() !== submittedQuery;
+  const retryAfterLimit = /too many requests/i.test(error);
 
   return (
-    <section id={panelId} aria-label="Ask AI" className="mt-md flex flex-col gap-md">
-      <form className="flex flex-col sm:flex-row gap-sm" onSubmit={submit} aria-busy={loading}>
-        <input
-          id={inputId}
-          type="text"
-          aria-label="Describe what you want to accomplish"
-          placeholder="e.g. I need a tool that can run language models locally on my computer."
-          value={text}
-          disabled={!available}
-          onChange={(e) => {
-            const next = e.target.value;
-            if ([...next].length > MAX_QUERY_CHARS) return;
-            setText(next);
-          }}
-          className="flex-1 bg-surface-elevated border border-brand-blue-border rounded-md px-lg py-md text-on-surface placeholder:text-on-surface-subtle font-body text-body-md focus:border-brand-blue focus:ring-0 focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={!available || loading || tooShort || tooLong}
-          className="inline-flex items-center justify-center gap-sm px-xl py-md rounded-md bg-brand-blue text-on-brand-blue font-label text-label-md transition-colors duration-120 hover:bg-on-brand-blue-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue shrink-0 disabled:opacity-50"
-        >
-          {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-          <span>{loading ? "Finding tools..." : "Find tools"}</span>
-        </button>
-      </form>
-      <div className="flex flex-wrap items-center gap-sm">
-        <span className="font-mono text-mono-sm text-on-surface-subtle">Try:</span>
-        <button
-          type="button"
-          onClick={() => fillPrompt("I need a tool that can run language models locally on my computer.")}
-          className="px-md py-xs rounded-sm bg-surface-container border border-border-hairline text-on-surface-muted font-label text-label-sm hover:text-on-surface hover:border-border-strong transition-colors duration-120"
-        >
-          Run LLMs locally
-        </button>
-        <button
-          type="button"
-          onClick={() => fillPrompt("Build a multi-agent workflow with Python and tool calling.")}
-          className="px-md py-xs rounded-sm bg-surface-container border border-border-hairline text-on-surface-muted font-label text-label-sm hover:text-on-surface hover:border-border-strong transition-colors duration-120"
-        >
-          Python multi-agent workflow
-        </button>
-      </div>
-      <p id={hintId} className="font-mono text-mono-sm text-on-surface-subtle">
-        Recommendations are selected from this directory. {length}/{MAX_QUERY_CHARS}
+    <section id={panelId} aria-label="Ask AI" hidden={!open} className="mt-lg flex flex-col gap-md max-w-[900px]">
+      <p className="sr-only" role="status" aria-live="polite">
+        {loading ? "Finding tools…" : ""}
       </p>
-      <p id={statusId} className="sr-only" role="status" aria-live="polite">{liveText}</p>
 
-      {(loading || status === "error" || (status === "done" && results.length === 0)) && (
-        <div className="text-body-sm text-on-surface-muted">
-          {loading && "Finding tools..."}
-          {status === "error" && <span className="text-error">{error}</span>}
-          {status === "done" && results.length === 0 && "No tool in this directory matches that yet. Try describing it differently."}
+      {loading && (
+        <div className="rounded-lg border border-border-hairline bg-surface-elevated px-lg py-md flex flex-col gap-sm">
+          <p className="font-body text-body-md text-on-surface inline-flex items-center gap-sm">
+            <Loader2 className="w-4 h-4 animate-spin text-brand-blue" aria-hidden="true" />
+            Finding tools for “{pendingQuery || submittedQuery}”…
+          </p>
+          <p className="font-body text-body-sm text-on-surface-subtle">This can take a few seconds. Cancel is in the search field.</p>
+        </div>
+      )}
+
+      {status === "error" && (
+        <div className="rounded-lg border border-border-hairline bg-surface-elevated px-lg py-md flex flex-col gap-sm" role="alert">
+          <p className="font-headline text-title-md text-on-surface">The AI assistant could not answer</p>
+          <p className="font-body text-body-md text-on-surface-muted">{error}</p>
+          <p className="font-body text-body-sm text-on-surface-subtle">
+            {retryAfterLimit
+              ? "The assistant allows a few requests per minute. Wait a moment, then try again."
+              : "Your words are still in the box above. Try again, or search the directory by keyword."}
+          </p>
+          <div className="flex flex-wrap items-center gap-sm">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-md py-sm rounded-md bg-brand-blue text-on-brand-blue font-label text-label-md hover:bg-on-brand-blue-dim"
+            >
+              Try again
+            </button>
+            {onUseSearch && (
+              <button
+                type="button"
+                onClick={() => onUseSearch(submittedQuery || query)}
+                className="px-md py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md hover:bg-surface-container-high"
+              >
+                Search the directory
+              </button>
+            )}
+          </div>
+
+          {fallback.length > 0 && (
+            <div className="mt-sm pt-md border-t border-border-hairline">
+              <p className="font-body text-body-sm text-on-surface-subtle">
+                Directory search finds these entries. This is not an AI suggestion.
+              </p>
+              <ul className="mt-sm flex flex-col gap-sm">
+                {fallback.map(({ tool }) => {
+                  const href = safeHttpUrl(tool.url || tool.href);
+                  return (
+                    <li key={`fallback-${tool.index}-${tool.id}`} className="flex flex-col">
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-title text-[15px] font-semibold text-on-surface hover:text-brand-blue"
+                      >
+                        {tool.name}
+                      </a>
+                      <span className="font-body text-body-sm text-on-surface-muted">{cardSummary(tool)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {status === "done" && results.length === 0 && (
+        <div className="rounded-lg border border-border-hairline bg-surface-elevated px-lg py-md flex flex-col gap-sm" role="status">
+          <p className="font-headline text-title-md text-on-surface">Nothing in this directory fits yet</p>
+          <p className="font-body text-body-md text-on-surface-muted max-w-[70ch]">
+            We did not find a catalog entry that clearly matches this request. Try fewer words, a broader task, or browse the
+            categories.
+          </p>
+          <div className="flex flex-wrap items-center gap-sm">
+            <button
+              type="button"
+              onClick={onClear}
+              className="px-md py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md hover:bg-surface-container-high"
+            >
+              Start over
+            </button>
+            {onUseSearch && (
+              <button
+                type="button"
+                onClick={() => onUseSearch(submittedQuery)}
+                className="px-md py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md hover:bg-surface-container-high"
+              >
+                Search these words instead
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {status === "done" && results.length > 0 && (
-        <div className="pt-md border-t border-border-hairline">
-          <div className="font-mono text-mono-sm text-on-brand-blue-dim mb-sm">{results.length} catalog recommendations</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-md">
-            {results.map(({ tool, reason }) => (
-              <ToolCard key={`ai-${tool.index}-${tool.id}`} tool={tool} reason={reason} />
-            ))}
+        <div>
+          <AskAIResults results={results} query={submittedQuery} />
+          {edited && (
+            <p className="mt-md font-body text-body-sm text-on-surface-subtle" role="status">
+              These suggestions are for “{submittedQuery}”. The text in the box has changed, so press Find tools to refresh
+              them.
+            </p>
+          )}
+          <div className="mt-md flex flex-wrap items-center gap-sm">
+            <button
+              type="button"
+              onClick={onClear}
+              className="px-md py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md hover:bg-surface-container-high"
+            >
+              Clear suggestions
+            </button>
+            {onUseSearch && (
+              <button
+                type="button"
+                onClick={() => onUseSearch(submittedQuery)}
+                className="px-md py-sm rounded-md bg-surface-container border border-border-hairline text-on-surface font-label text-label-md hover:bg-surface-container-high"
+              >
+                Search the directory for these words
+              </button>
+            )}
           </div>
         </div>
+      )}
+
+      {status === "idle" && available && (
+        <p className="font-body text-body-sm text-on-surface-subtle">
+          <Sparkles className="inline w-3.5 h-3.5 -mt-0.5 text-brand-blue" aria-hidden="true" /> Describe a task in your own
+          words, then press Find tools.
+        </p>
       )}
     </section>
   );

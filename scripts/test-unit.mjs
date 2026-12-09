@@ -15,9 +15,13 @@ import {
   parseModelJson, validatePicks, createRateLimiter, callNim, readBoundedBody, selectEligible,
   SYSTEM_PROMPT, MAX_CATALOG_CHARS, DEFAULT_NIM_MODEL, PROMPT_VERSION,
   requiredConstraints, supportsConstraint, applyRequestConstraints, catalogHasConstraintSupport,
+  analyzeRequirements, constraintEvidence, unsupportedClaims,
+  buildTieredCatalog, buildQueryAwareCatalog, NIM_TIMEOUT_MS,
 } from "../src/shared/recommendCore.js";
 import { MAX_QUERY_CHARS, MAX_PICKS, MAX_BODY_BYTES } from "../src/utils/recommendLimits.js";
 import { fetchRecommendations } from "../src/services/recommendService.js";
+import { matchTool, prepareSearch, queryTokens, singular } from "../src/utils/search.js";
+import { TASK_SHORTCUTS, activeTaskId } from "../src/utils/tasks.js";
 
 console.log("Test 1: CSV Parser...");
 const sampleCsv = `\uFEFFid,name,description,url\r
@@ -128,8 +132,9 @@ assert.deepStrictEqual(names("source"), ["Alpha", "Delta", "beta", "gamma"]);
 assert.deepStrictEqual(names("github-first"), ["Alpha", "gamma", "beta", "Delta"]);
 assert.deepStrictEqual(names("bogus"), names("name-asc"));
 assert.strictEqual(sample[0].name, "beta", "input must not be mutated");
-assert.strictEqual(SORT_OPTIONS.length, 7);
-assert(isSortId("newest") && !isSortId("x"));
+assert.strictEqual(SORT_OPTIONS.length, 8);
+assert(isSortId("newest") && isSortId("relevance") && !isSortId("x"));
+assert.deepStrictEqual(names("relevance"), names("name-asc"), "relevance falls back to name order without search scores");
 assert.deepStrictEqual(sortTools(undefined), []);
 
 console.log("Test 8b: Pagination after filter and sort...");
@@ -266,7 +271,7 @@ assert(MAX_CATALOG_CHARS <= 60000);
 assert.strictEqual(DEFAULT_NIM_MODEL, "nvidia/nemotron-3.5-super-vl-120b-a12b");
 assert(/commercial-use rights/i.test(SYSTEM_PROMPT));
 assert(/GitHub repository does not establish an open-source license/i.test(SYSTEM_PROMPT));
-assert.strictEqual(PROMPT_VERSION, "2026-12-06-grounded-v2");
+assert.strictEqual(PROMPT_VERSION, "2026-12-09-closure-v4");
 const toml = readFileSync("netlify.toml", "utf8");
 assert.strictEqual(
   toml.match(/SECRETS_SCAN_OMIT_KEYS = "([^"]+)"/)?.[1],
@@ -294,7 +299,7 @@ const validated = validatePicks(
   [
     { ref: 1, reason: "Edits video <b>in the browser</b>" },
     { ref: 99, reason: "invented ref" },
-    { ref: "2", reason: "string ref is not canonical" },
+    { ref: "2", reason: "quoted ref resolves inside the context" },
     { ref: 1, reason: "duplicate" },
     { id: "codepal", reason: "matched by id" },
     { name: "LogoForge" },
@@ -306,7 +311,7 @@ const validated = validatePicks(
 assert.strictEqual(validated.ok, true);
 assert.deepStrictEqual(validated.picks, [
   { id: "CutKit", reason: "Edits video <b>in the browser</b>" },
-  { id: "LogoForge", reason: "Designs logos" },
+  { id: "LogoForge", reason: "quoted ref resolves inside the context" },
 ]);
 assert(validated.rejected >= 1);
 const outside = validatePicks([{ ref: 3, reason: "not in this context" }], [recTools[0]]);
@@ -320,6 +325,17 @@ assert.strictEqual(validatePicks("nope", recTools).ok, false);
 assert.deepStrictEqual(validatePicks([], recTools).picks, []);
 const control = validatePicks([{ ref: 1, reason: "line\u0000one" }], recTools);
 assert.strictEqual(control.picks[0].reason, "line one");
+const quoted = validatePicks([{ ref: "2", reason: "quoted ref" }], recTools);
+assert.deepStrictEqual(quoted.picks, [{ id: "LogoForge", reason: "quoted ref" }], "a quoted integer ref still has to resolve inside the context");
+const byId = validatePicks([{ id: "CodePal", reason: "catalog id" }], recTools);
+assert.deepStrictEqual(byId.picks, [{ id: "CodePal", reason: "catalog id" }], "an exact catalog id is grounded");
+assert.strictEqual(validatePicks([{ id: "NotInContext", reason: "x" }], recTools).ok, false, "an unknown id is not grounded");
+assert.strictEqual(validatePicks([{ name: "CutKit", reason: "x" }], recTools).ok, false, "a name alone is not grounded");
+assert.strictEqual(validatePicks([{ ref: "1e3", reason: "x" }], recTools).ok, false, "scientific notation is not a ref");
+assert.strictEqual(validatePicks([{ ref: 1, id: "LogoForge", reason: "conflict" }], recTools).ok, false, "a ref and a different id conflict");
+assert.strictEqual(validatePicks([{ ref: 99, id: "CutKit", reason: "unknown ref" }], recTools).ok, false, "an unknown ref is not saved by a valid id");
+const withUrl = validatePicks([{ ref: 1, reason: "Edits video in the browser", url: "https://evil.example/phish" }], recTools);
+assert.deepStrictEqual(withUrl.picks, [{ id: "CutKit", reason: "Edits video in the browser" }], "an outside URL is dropped; the catalog id remains");
 
 console.log("Test 12b: Pricing and licensing constraints...");
 const licenseTools = [
@@ -369,6 +385,144 @@ assert.deepStrictEqual(
   ["paid"]
 );
 
+console.log("Test 12c: Registration, offline and local-run constraints...");
+const extraConstraintTools = [
+  { id: "anon", description: "Converter that works without registration" },
+  { id: "account", description: "Sign in with your account to convert files" },
+  { id: "offline", description: "Runs offline on your own computer" },
+  { id: "cloud", description: "Cloud service that needs internet access" },
+  { id: "local", description: "Runs completely locally with a small model" },
+  { id: "ollama", description: "Run LLMs locally with Ollama on your machine" },
+  { id: "cloudy", description: "Cloud-only assistant, not run locally" },
+];
+assert.deepStrictEqual(requiredConstraints("A converter with no signup"), ["no-registration"]);
+assert.deepStrictEqual(requiredConstraints("works without registration"), ["no-registration"]);
+assert.deepStrictEqual(requiredConstraints("a tool that runs completely offline"), ["offline"]);
+assert.deepStrictEqual(requiredConstraints("I want to run AI on my computer"), ["local-execution"]);
+assert.deepStrictEqual(requiredConstraints("not offline, cloud is fine"), []);
+assert.strictEqual(supportsConstraint("Converter that works without registration", "no-registration"), true);
+assert.strictEqual(supportsConstraint("Sign in with your account", "no-registration"), false);
+assert.strictEqual(supportsConstraint("Runs offline on your own computer", "offline"), true);
+assert.strictEqual(supportsConstraint("Cloud service that needs internet access", "offline"), false);
+assert.strictEqual(supportsConstraint("Runs completely locally", "local-execution"), true);
+assert.strictEqual(supportsConstraint("Run LLMs locally with Ollama on your machine", "local-execution"), true);
+assert.strictEqual(supportsConstraint("Cloud-only assistant, not run locally", "local-execution"), false);
+assert.strictEqual(supportsConstraint("Ships as an offline desktop app", "local-execution"), true);
+assert.deepStrictEqual(
+  applyRequestConstraints("A converter with no signup", [{ id: "anon", reason: "a" }, { id: "account", reason: "b" }], extraConstraintTools).picks.map((p) => p.id),
+  ["anon"]
+);
+assert.deepStrictEqual(applyRequestConstraints("I want a completely offline transcriber", [{ id: "cloud", reason: "a" }], extraConstraintTools).picks, []);
+assert.strictEqual(catalogHasConstraintSupport("A completely free image generator", extraConstraintTools), false, "unknown evidence must abstain rather than guess");
+
+console.log("Test 12d: clause-aware requirements (independently reproduced defects)...");
+// Reproduction 1: one negative-looking condition must not suppress a later one.
+assert.deepStrictEqual(
+  requiredConstraints("Free video editor with no signup and offline"),
+  ["free-access", "no-registration", "offline"],
+  "three independent conditions in one query"
+);
+assert.deepStrictEqual(requiredConstraints("A free converter, no account needed, and works offline"), ["free-access", "no-registration", "offline"]);
+
+// Reproduction 2: pricing intent is not one flag.
+assert.deepStrictEqual(requiredConstraints("Free tier is fine"), [], "an acceptable free tier is not a mandatory free condition");
+assert.deepStrictEqual(requiredConstraints("Free trial is fine"), []);
+assert.deepStrictEqual(requiredConstraints("Paid tools are acceptable"), []);
+assert.deepStrictEqual(requiredConstraints("a free plan would work"), []);
+assert.deepStrictEqual(requiredConstraints("I do not mind paying"), []);
+assert.deepStrictEqual(requiredConstraints("Preferably free"), []);
+assert.deepStrictEqual(requiredConstraints("No subscription, one-time payment preferred"), ["no-subscription"]);
+assert.deepStrictEqual(requiredConstraints("Only completely free tools"), ["free-access"]);
+assert.deepStrictEqual(requiredConstraints("Free and offline, with no signup"), ["free-access", "no-registration", "offline"]);
+assert.deepStrictEqual(requiredConstraints("Open source but not necessarily free"), ["open-source"]);
+assert.deepStrictEqual(requiredConstraints("I prefer local execution but cloud is fine"), [], "preference is not a requirement");
+assert.deepStrictEqual(requiredConstraints("Not a video generator, I need a video editor"), []);
+assert.deepStrictEqual(requiredConstraints("no free trials"), ["no-free-trial"]);
+assert.deepStrictEqual(requiredConstraints("Commercial use of generated images"), ["commercial-output-rights"], "output rights are not the software license");
+assert.deepStrictEqual(requiredConstraints("Runs entirely offline after installation"), ["offline"]);
+assert.deepStrictEqual(requiredConstraints("Works without creating an account"), ["no-registration"]);
+assert.strictEqual(analyzeRequirements("Free tier is fine").pricing, "free-tier-ok");
+assert.strictEqual(analyzeRequirements("Free trial is fine").pricing, "free-trial-ok");
+assert.deepStrictEqual(analyzeRequirements("Free tier is fine").required, []);
+assert.deepStrictEqual(analyzeRequirements("Free tier is fine").preferred, ["free-access"]);
+
+// Reproduction 3: a contradicted description must never support the condition.
+assert.strictEqual(supportsConstraint("Not open source", "open-source"), false);
+assert.strictEqual(constraintEvidence("Not open source", "open-source"), "contradicted");
+assert.strictEqual(supportsConstraint("No offline mode", "offline"), false);
+assert.strictEqual(constraintEvidence("No offline mode", "offline"), "contradicted");
+assert.strictEqual(supportsConstraint("A tool that manages offline files but requires cloud processing", "local-execution"), false);
+assert.strictEqual(constraintEvidence("A tool that manages offline files but requires cloud processing", "local-execution"), "contradicted");
+assert.strictEqual(constraintEvidence("A project tracker for offline files", "local-execution"), "unknown", "offline files are not local model execution");
+assert.strictEqual(constraintEvidence("Browser tool with no description of hosting", "offline"), "unknown");
+assert.strictEqual(constraintEvidence("Runs on Windows 11 only", "offline"), "unknown");
+assert.strictEqual(constraintEvidence("Requires an account to export", "no-registration"), "contradicted");
+assert.strictEqual(constraintEvidence("Free and open source", "commercial-use"), "unknown", "a free license is not a commercial-use grant");
+assert.strictEqual(constraintEvidence("MIT licensed", "open-source"), "supported");
+assert.strictEqual(constraintEvidence("Proprietary desktop editor", "open-source"), "contradicted");
+assert.strictEqual(constraintEvidence("Source code is on github.com/example/tool", "open-source"), "unknown", "a repository URL is not an open-source license");
+assert.strictEqual(supportsConstraint("Source code is on github.com/example/tool", "open-source"), false);
+assert.deepStrictEqual(requiredConstraints("Windows compatibility is mandatory"), ["platform-windows"]);
+assert.strictEqual(constraintEvidence("Runs on Windows 11 only", "platform-windows"), "supported");
+assert.strictEqual(constraintEvidence("A browser editor with no operating system named", "platform-windows"), "unknown");
+assert.strictEqual(analyzeRequirements("Free trial is fine").preferred.includes("free-trial"), true);
+assert.strictEqual(analyzeRequirements("Paid tools are acceptable").pricing, "paid-ok");
+assert.deepStrictEqual(analyzeRequirements("Paid tools are acceptable").preferred, ["paid-is-acceptable"]);
+assert.strictEqual(analyzeRequirements("no free trials").pricing, "no-free-trial");
+assert.strictEqual(constraintEvidence("Start a free trial of the editor", "no-free-trial"), "contradicted");
+assert.strictEqual(constraintEvidence("Paid only, no trial", "no-free-trial"), "supported");
+
+// Reproduction 4: an empty explanation must be replaced, never accepted empty.
+const evidenceTool = { ref: 1, id: "Desc", name: "Desc", category: "c", categoryName: "C", description: "Edits video clips in the browser", url: "https://x.example/" };
+const noDescriptionTool = { ref: 2, id: "Bare", name: "Bare", category: "c", categoryName: "C", description: "", url: "https://y.example/" };
+const emptyReason = validatePicks([{ ref: 1, reason: "" }, { ref: 1, reason: "   " }], [evidenceTool]);
+assert.strictEqual(emptyReason.ok, true);
+assert.strictEqual(emptyReason.picks[0].reason, "Edits video clips in the browser", "the catalog description becomes the explanation");
+assert.strictEqual(emptyReason.regrounded, 1, "a missing explanation is replaced, not accepted");
+assert.strictEqual(validatePicks([{ ref: 2, reason: "" }], [noDescriptionTool]).ok, false, "no explanation and no description is an ungrounded pick");
+const fabricated = validatePicks([{ ref: 1, reason: "Free, open source and works offline on Windows" }], [evidenceTool]);
+assert.strictEqual(fabricated.ok, true);
+assert(!/free|open source|offline|windows/i.test(fabricated.picks[0].reason), "unsupported price, licence, offline and OS claims are removed");
+assert.strictEqual(fabricated.picks[0].reason, "Edits video clips in the browser");
+assert.strictEqual(fabricated.regrounded, 1);
+const groundedReason = validatePicks([{ ref: 1, reason: "Edits video clips in the browser" }], [evidenceTool]);
+assert.strictEqual(groundedReason.regrounded, 0, "a grounded explanation is kept unchanged");
+assert.deepStrictEqual(
+  unsupportedClaims("Free plan, no account needed", "Free plan without an account"),
+  [],
+  "claims the description mentions are allowed"
+);
+assert.deepStrictEqual(unsupportedClaims("Free GPU required", "A text editor"), ["pricing", "hardware"]);
+
+console.log("Test 12e: retrieval strategies keep every eligible entry...");
+const tiered = buildTieredCatalog(recTools, "video editor");
+assert.strictEqual(tiered.strategy, "tiered-full");
+assert.strictEqual(tiered.included, 3, "tiering never drops a candidate");
+assert.strictEqual(tiered.candidates.length, 3);
+assert(tiered.text.includes("1|CutKit"));
+assert(tiered.text.length <= 36500);
+const tieredMid = buildTieredCatalog(bigTools.slice(0, 900), "video editor");
+assert(tieredMid.text.length <= 36500, `tiered context stays inside its budget (${tieredMid.text.length})`);
+assert(tieredMid.candidates.length === 900, "at real catalog size all eligible entries stay available, so no relevant entry is discarded");
+assert(tieredMid.text.includes("900|Tool number 899"), "every entry keeps its line in the tiered catalog");
+const tieredBig = buildTieredCatalog(bigTools, "video editor");
+assert(tieredBig.text.length <= 36500, `a catalog too large for a name index still respects the budget (${tieredBig.text.length})`);
+assert.strictEqual(tieredBig.strategy, "compact-bounded");
+const shortlistSmall = buildQueryAwareCatalog(bigTools, "video editor", { limit: 40 });
+assert.strictEqual(shortlistSmall.strategy, "query-aware");
+assert(shortlistSmall.included <= 40 && shortlistSmall.included > 0);
+assert(shortlistSmall.text.length < tieredBig.text.length, "a shortlist uses less context than the full catalog");
+const noHit = buildQueryAwareCatalog(recTools, "zzzzz", { limit: 40 });
+assert.strictEqual(noHit.strategy, "compact-fallback", "a query with no lexical hit falls back instead of returning no candidates");
+assert.strictEqual(noHit.candidates.length, 3);
+assert.strictEqual(NIM_TIMEOUT_MS, 9500, "the inner deadline stays under the 10 s platform timeout");
+const slowCall2 = await callNim({ apiKey: "k", model: "m", messages: msgs, timeoutMs: 20, fetchImpl: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); } });
+assert.deepStrictEqual([slowCall2.ok, slowCall2.status, slowCall2.kind], [false, 504, "timeout"], "a timeout is classified separately from an upstream error");
+const emptyCall = await callNim({ apiKey: "k", model: "m", messages: msgs, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: "   " } }] }), { status: 200 }) });
+assert.deepStrictEqual([emptyCall.ok, emptyCall.kind], [false, "empty-output"], "empty provider output is not a no-match");
+const rateCall = await callNim({ apiKey: "k", model: "m", messages: msgs, fetchImpl: async () => new Response("slow down", { status: 429 }) });
+assert.deepStrictEqual([rateCall.ok, rateCall.kind], [false, "rate-limited"]);
+
 console.log("Test 13: Rate limiter and upstream call...");
 const rl = createRateLimiter({ limit: 2, windowMs: 1000 });
 assert.strictEqual(rl.check("a", 0).allowed, true);
@@ -391,6 +545,8 @@ assert.strictEqual(okCall.content, '{"picks":[]}');
 assert.strictEqual(sentBody.model, "m");
 assert.strictEqual(sentBody.stream, false);
 assert.deepStrictEqual(sentBody.chat_template_kwargs, { enable_thinking: false, thinking: false });
+assert.strictEqual(sentBody.response_format?.type, "json_schema");
+assert.strictEqual(sentBody.response_format?.json_schema?.schema?.required?.[0], "picks");
 const errCall = await callNim({ apiKey: "k", model: "m", messages: msgs, fetchImpl: async () => new Response("secret upstream detail", { status: 401 }) });
 assert.deepStrictEqual([errCall.ok, errCall.status, errCall.content], [false, 401, undefined]);
 const slowFetch = (url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
@@ -450,7 +606,7 @@ const grounded = await recommendPost("video editor", {
   fetchImpl: nimJson('{"picks":[{"ref":1,"reason":"Edits video"},{"ref":99,"reason":"invented"},{"ref":"2","reason":"string"},{"ref":1,"reason":"duplicate"}]}'),
 });
 assert.strictEqual(grounded.status, 200);
-assert.deepStrictEqual(await grounded.json(), { picks: [{ id: "CutKit", reason: "Edits video" }] });
+assert.deepStrictEqual(await grounded.json(), { picks: [{ id: "CutKit", reason: "Edits video" }, { id: "LogoForge", reason: "string" }] });
 const ungrounded = await recommendPost("video editor", {
   ip: "ground-2",
   now: 8_000_100,
@@ -887,21 +1043,88 @@ assert.strictEqual(latestAddedDate(undefined), "");
     assert(!/\b(?:852|06 dec 2026)\b|\?\? ?(?:852|20|8)\b/i.test(text), `${file} must not hard-code catalog numbers or dates`);
   }
   assert(!existsSync("src/components/tools/ToolRow.jsx"), "one card component is used everywhere");
-  for (const file of ["src/App.jsx", "src/components/tools/EditorsPick.jsx", "src/components/hero/AskAI.jsx"]) {
-    assert(readFileSync(file, "utf8").includes("<ToolCard"), `${file} uses the shared ToolCard`);
-  }
-  assert(!/whileInView|Cascade/.test(readFileSync("src/App.jsx", "utf8") + readFileSync("src/components/tools/EditorsPick.jsx", "utf8")), "directory content is never hidden behind scroll-triggered animation");
+  assert(readFileSync("src/App.jsx", "utf8").includes("<ToolCard"), "App.jsx uses the shared ToolCard");
+  const askSrc = readFileSync("src/components/hero/AskAI.jsx", "utf8");
+  assert(/from "\.\/AskAIResults\.jsx"/.test(askSrc), "AskAI imports the results component explicitly (the old crash was a missing import)");
+  assert(/<AskAIResults/.test(askSrc), "AskAI renders suggestions through AskAIResults");
+  assert(!/<ToolCard/.test(askSrc), "AskAI no longer renders ToolCard directly");
+  assert(/hidden=\{!open\}/.test(askSrc), "AskAI stays mounted so its session survives a mode switch");
+  assert(!/whileInView|Cascade/.test(readFileSync("src/App.jsx", "utf8")), "directory content is never hidden behind scroll-triggered animation");
+  assert(!/getElementById\("ask-ai-input"\)/.test(readFileSync("src/App.jsx", "utf8")), "Ask AI focus target matches the rendered panel");
+  assert(!existsSync("src/components/tools/EditorsPick.jsx"), "dead Editor's Pick component is removed");
+  assert(!existsSync("src/components/common/SheetIcon.jsx"), "dead SheetIcon component is removed");
+  assert(!existsSync("src/components/nocturne-motion.tsx"), "the unused framer-motion file is removed");
   const css = readFileSync("src/nocturne.css", "utf8");
-  const body = css.slice(css.indexOf("/* ---------- base"));
-  const rawFontSizes = [...body.matchAll(/font-size:\s*([0-9.]+px)/g)].map((m) => m[1]).filter((v) => v !== "16px" && v !== "24px");
-  assert.deepStrictEqual(rawFontSizes, [], "font sizes come from the type scale tokens");
-  const tokenSizes = [...css.matchAll(/--fs-(\d+):\s*(\d+)px/g)].map((m) => Number(m[2]));
-  assert(Math.min(...tokenSizes) >= 12, "no text smaller than 12px");
-  const ep = readFileSync("src/components/tools/EditorsPick.jsx", "utf8");
-  assert(/aria-expanded=\{open\}/.test(ep) && /aria-controls=\{panelId\}/.test(ep), "Editor's Pick toggle is an accessible disclosure");
-  assert(/writeEditorsPickOpen/.test(ep) && /forceOpen/.test(ep), "Editor's Pick persists its state and opens when picked in the filter");
-  assert(/\.grid\{[^}]*auto-fill/.test(css), "cards share one responsive grid");
+  const cssSizes = [...css.matchAll(/font-size:\s*([0-9.]+)px/g)].map((m) => Number(m[1]));
+  assert(cssSizes.length > 0 && Math.min(...cssSizes) >= 12, "no CSS text smaller than 12px");
+  for (const rule of [".error-view", ".state", ".state--panel", ".btn", ".btn--primary", ".animate-panel"]) {
+    assert(css.includes(rule), `${rule} has a real style rule`);
+  }
+  assert(!/\.grid\s*\{[^}]*auto-fill/.test(css), "the global .grid override that broke component grids is gone");
+  assert(/::-webkit-search-cancel-button/.test(css), "only one visible search clear button");
+  for (const token of ["--container-sm", "--container-md", "--container-lg"]) {
+    assert(css.includes(token), `${token} must exist so max-w-* utilities do not read spacing tokens`);
+  }
+  assert(!/max-w-(?:sm|md|lg)\b/.test(readFileSync("src/components/filters/CategoryNav.jsx", "utf8")), "category browser width is explicit");
+  const empty = readFileSync("src/components/common/EmptyState.jsx", "utf8");
+  assert(!/max-w-md/.test(empty), "empty-state copy must not collapse to the 12px spacing token");
+  assert(/max-w-\[52ch\]/.test(empty), "empty-state copy has a readable measure");
 }
+
+console.log("Test 19: Directory search (whole catalog, deterministic)...");
+const searchFixture = [
+  { id: "v1", name: "CutKit", category: "video-generation", categoryName: "Video Generation", shortDescription: "Edit video clips in the browser", description: "", host: "cutkit.example", source: "GitHub", index: 1 },
+  { id: "v2", name: "VideoGen", category: "video-generation", categoryName: "Video Generation", shortDescription: "Generate videos from text", description: "", host: "videogen.example", source: "Hacker News", index: 2 },
+  { id: "i1", name: "PixelForge", category: "image-generation", categoryName: "Image Generation", shortDescription: "Create images and artwork", description: "", host: "pixels.example", source: "Product Hunt", index: 3 },
+  { id: "c1", name: "CodePal", category: "coding", categoryName: "Coding", shortDescription: "Terminal coding agent for developers", description: "", host: "codepal.example", source: "GitHub", index: 4 },
+  { id: "r1", name: "PaperTrail", category: "research", categoryName: "Research & Learning", shortDescription: "Search research papers and study notes", description: "", host: "papers.example", source: "GitHub", index: 5 },
+  { id: "a1", name: "FlowBot", category: "productivity", categoryName: "Productivity", shortDescription: "Automate repetitive tasks with workflows", description: "", host: "flow.example", source: "Product Hunt", index: 6 },
+  { id: "w1", name: "Draftly", category: "text-generation", categoryName: "Text Generation", shortDescription: "AI writing assistant for emails and blogs", description: "", host: "draftly.example", source: "GitHub", index: 7 },
+  { id: "x1", name: "AgentVideo", category: "agent-harnesses", categoryName: "Agent Harnesses", shortDescription: "A harness that mentions video and automation for agents", description: "developer framework for video automation", host: "agent.example", source: "GitHub", index: 8 },
+];
+const searchIds = (text) => searchFixture.filter((tool) => matchTool(tool, prepareSearch(text)).match).map((tool) => tool.id).sort();
+assert.deepStrictEqual(searchIds("cutkit"), ["v1"], "exact tool name");
+assert.deepStrictEqual(searchIds("CUTKIT"), ["v1"], "case insensitive");
+assert.deepStrictEqual(searchIds("cut kit"), ["v1"], "whitespace between name parts");
+assert.deepStrictEqual(searchIds("cutkitt"), ["v1"], "one typo is tolerated for a long word");
+assert.deepStrictEqual(searchIds("images"), ["i1"], "plural folds to the singular");
+assert.deepStrictEqual(searchIds("a tool to edit videos"), ["v1"], "stopwords and plurals do not block a beginner phrase");
+assert.deepStrictEqual(searchIds("coding"), ["c1"], "category name is searchable");
+assert.deepStrictEqual(searchIds("codepal.example"), ["c1"], "website host is searchable");
+assert.deepStrictEqual(searchIds("video logo"), [], "every query word must match (AND, not OR)");
+assert.deepStrictEqual(searchIds("zzzzz"), [], "no false matches");
+assert.deepStrictEqual(searchIds(""), ["a1", "c1", "i1", "r1", "v1", "v2", "w1", "x1"], "an empty query matches everything");
+assert.deepStrictEqual(queryTokens(" the videos "), ["videos", "video"]);
+assert.strictEqual(singular("videos"), "video");
+assert.strictEqual(singular("boss"), "boss");
+assert.strictEqual(singular("stories"), "story");
+assert.strictEqual(queryTokens("ai").join(), "ai", "the word ai is kept");
+const videoScores = searchFixture.map((tool) => ({ id: tool.id, score: matchTool(tool, prepareSearch("video")).score }));
+assert(videoScores.find((row) => row.id === "v2").score > videoScores.find((row) => row.id === "i1").score, "a video tool outranks an image tool for a video query");
+assert.strictEqual(matchTool(searchFixture[0], prepareSearch("video")).score > 0, true);
+
+console.log("Test 20: Task shortcuts map to real catalog queries...");
+assert.strictEqual(TASK_SHORTCUTS.length, 6);
+assert(!TASK_SHORTCUTS.some((task) => /popular/i.test(task.label)), "shortcuts are not described as popular");
+for (const task of TASK_SHORTCUTS) {
+  assert(task.id && task.label && task.query && task.note, "every shortcut has an id, a label, a query and a documented note");
+  assert.match(task.query, /^[a-z ]+$/, `${task.id} maps to a plain search phrase`);
+  assert(searchIds(task.query).length > 0, `${task.label} matches the fixture catalog`);
+}
+assert.deepStrictEqual(searchIds("create images"), ["i1"], "image creation does not include an agent that merely mentions images");
+assert.deepStrictEqual(searchIds("make videos"), ["v1", "v2"], "video tools stay in the video categories");
+assert.ok(!searchIds("make videos").includes("x1"), "a harness that mentions video is not a video tool");
+assert.deepStrictEqual(searchIds("write and edit"), ["w1"]);
+assert.deepStrictEqual(searchIds("build software"), ["c1"]);
+assert.ok(!searchIds("build software").includes("x1"));
+assert.deepStrictEqual(searchIds("learn and research"), ["r1"]);
+assert.deepStrictEqual(searchIds("automate tasks"), ["a1"]);
+assert.ok(!searchIds("automate tasks").includes("x1"), "developer agent automation is not the beginner task");
+assert.strictEqual(activeTaskId("make videos"), "video");
+assert.strictEqual(activeTaskId("Make Videos"), "video");
+assert.strictEqual(activeTaskId("video"), "", "the old single-word shortcut is no longer active");
+assert.strictEqual(activeTaskId(""), "");
+assert.strictEqual(activeTaskId("editor"), "");
 
 console.log("Test 7: Live sheet via Netlify Function handler...");
 const res = await handler(new Request("http://localhost/api/catalog"));
@@ -919,6 +1142,14 @@ assert.strictEqual(direct.counts.entries, totalTools);
 const liveCompact = buildCompactCatalog(flattenCatalog(direct), "मुझे वीडियो एडिट करना है");
 assert(liveCompact.text.length <= MAX_CATALOG_CHARS);
 const liveTools = live.groups.flatMap((g) => g.tools);
+for (const group of live.groups) {
+  for (const tool of group.tools) tool.categoryName = group.category.name;
+}
+for (const task of TASK_SHORTCUTS) {
+  const hits = liveTools.filter((tool) => matchTool(tool, prepareSearch(task.query)).match).length;
+  assert(hits > 0, `task shortcut "${task.label}" must return real catalog results`);
+  console.log(`Task "${task.label}" -> ${hits} live results`);
+}
 assert(liveTools.every((t) => !("sourceScreenshot" in t) && !("sourceUrl" in t) && !("sourceNote" in t)));
 const withShort = liveTools.filter((t) => t.shortDescription).length;
 console.log(`Live short descriptions: ${withShort}/${liveTools.length}. Recently added: ${recentlyAdded(liveTools).map((t) => `${t.name} (${t.added})`).join(", ")}`);

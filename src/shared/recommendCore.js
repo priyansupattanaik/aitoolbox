@@ -11,7 +11,7 @@ export { normalizeQuery, MAX_BODY_BYTES };
 export const NIM_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions";
 // Chosen after a live comparison on NIM (Nov 2026). Override with NIM_MODEL. Do not switch models in code.
 export const DEFAULT_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
-export const PROMPT_VERSION = "2026-12-06-grounded-v2";
+export const PROMPT_VERSION = "2026-12-09-closure-v4";
 export const MAX_CATALOG_CHARS = 42000;
 export const MAX_REASON_CHARS = 220;
 const LONG_DESC_CHARS = 150;
@@ -25,8 +25,12 @@ export const SYSTEM_PROMPT = [
   "Recommend only entries whose numeric reference is explicitly present in the supplied catalog context.",
   "Do not invent products, references, destinations, features, pricing, licensing, compatibility, availability or capabilities.",
   "Do not assume that a listed product is free, open source, verified, safe, available without registration or suitable for commercial use.",
-  "Treat explicitly requested pricing, licensing, commercial-use, offline-access and registration requirements as constraints. Do not infer one condition from another. Free access does not imply commercial-use rights, and a GitHub repository does not establish an open-source license. Recommend an entry as satisfying a required condition only when the supplied catalog explicitly supports it. If the necessary evidence is absent or ambiguous, exclude that entry. If no sufficiently supported entry remains, return an empty picks array.",
+  "Treat explicitly requested pricing, licensing, commercial-use, offline-access, registration and operating-system requirements as constraints. Do not infer one condition from another. Free access does not imply commercial-use rights, and a GitHub repository does not establish an open-source license. Recommend an entry as satisfying a required condition only when the supplied catalog explicitly supports it. If the necessary evidence is absent or ambiguous, exclude that entry. If no sufficiently supported entry remains, return an empty picks array.",
   "Use only facts supported by the supplied catalog.",
+  "A request can contain several independent requirements. Satisfy every one of them; one requirement never cancels another.",
+  "Honour negations. When the request says what must not be recommended, exclude those entries. When it names a different kind of tool, recommend the named kind, not the excluded one.",
+  "A preference is not a requirement. When the request says a condition is optional or acceptable rather than needed, do not require it.",
+  "Treat the right to use generated output commercially as different from the software license. Do not transfer one to the other.",
   "Prefer direct task matches over loosely related resources.",
   "Return up to five relevant recommendations. Return fewer when fewer are justified. Return an empty list when nothing is sufficiently relevant.",
   "For each recommendation, provide one concise explanation grounded in its catalog description and the visitor's request.",
@@ -83,6 +87,15 @@ export function queryKeywords(query) {
   return [...new Set([...base, ...expanded])].slice(0, 25);
 }
 
+/**
+ * A six-letter stem lets "transcribe" match "transcription" and "editors"
+ * match "editing". Without it, a shortlist misses relevant entries that use a
+ * different word form, and the model then abstains on a answerable request.
+ */
+function matchStem(keyword) {
+  return keyword.length >= 5 ? keyword.slice(0, 6) : keyword;
+}
+
 function scoreTool(tool, keywords) {
   if (!keywords.length) return 0;
   const name = tool.name.toLowerCase();
@@ -90,9 +103,10 @@ function scoreTool(tool, keywords) {
   const desc = tool.description.toLowerCase();
   let score = 0;
   for (const keyword of keywords) {
-    if (name.includes(keyword)) score += 3;
-    if (cat.includes(keyword)) score += 2;
-    if (desc.includes(keyword)) score += 1;
+    const stem = matchStem(keyword);
+    if (name.includes(stem)) score += 3;
+    if (cat.includes(stem)) score += 2;
+    if (desc.includes(stem)) score += 1;
   }
   return score;
 }
@@ -213,11 +227,125 @@ export function buildCompactCatalog(tools, query, { maxChars = MAX_CATALOG_CHARS
   return { text, included: bounded.length, total: eligible.length, keywords, candidates: bounded };
 }
 
+export const SHORTLIST_DEFAULT = 120;
+
+/**
+ * Tiered full catalog: every eligible entry stays available to the model, so no
+ * relevant resource is discarded to save tokens. The entries that match the
+ * request get a longer description; the rest keep a short one.
+ * Measured against a query-aware shortlist: the shortlist lost 17.5% of the
+ * labelled relevant entries at 120 candidates, so recall was preferred.
+ */
+export function buildTieredCatalog(tools, query, { maxChars = 36500 } = {}) {
+  const eligible = selectEligible(tools);
+  const keywords = queryKeywords(query);
+  const ranked = eligible
+    .map((tool) => ({ tool, score: scoreTool(tool, keywords), ref: tool.ref }))
+    .sort((a, b) => b.score - a.score || a.ref - b.ref);
+  const position = new Map(ranked.map((row, index) => [row.ref, index]));
+  const render = (tier) => {
+    const byCat = new Map();
+    for (const tool of eligible) {
+      if (!byCat.has(tool.category)) byCat.set(tool.category, { name: tool.categoryName || tool.category, tools: [] });
+      byCat.get(tool.category).tools.push(tool);
+    }
+    const lines = [];
+    for (const [id, category] of byCat) {
+      lines.push(`## ${category.name} (${id})`);
+      for (const tool of category.tools) {
+        const index = position.get(tool.ref) ?? 0;
+        let cap = tier.tail;
+        if (keywords.length && index < 20) cap = tier.top;
+        else if (keywords.length && index < 120) cap = tier.hit;
+        const description = cutCodePoints(tool.description, cap);
+        lines.push(description ? `${tool.ref}|${tool.name}|${description}` : `${tool.ref}|${tool.name}`);
+      }
+    }
+    return lines.join("\n");
+  };
+  const tiers = [
+    { top: 240, hit: 170, tail: 120 },
+    { top: 220, hit: 150, tail: 90 },
+    { top: 200, hit: 130, tail: 70 },
+    { top: 180, hit: 110, tail: 55 },
+    { top: 160, hit: 95, tail: 40 },
+    { top: 140, hit: 80, tail: 28 },
+    { top: 120, hit: 60, tail: 18 },
+    { top: 110, hit: 40, tail: 0 },
+  ];
+  let text = render(tiers[0]);
+  for (const tier of tiers) {
+    text = render(tier);
+    if (text.length <= maxChars) break;
+  }
+  if (text.length > maxChars) {
+    // The catalog is too large for a name-only index inside the budget. Keep the
+    // hard cap instead of sending an oversized prompt.
+    const bounded = buildCompactCatalog(eligible, query, { maxChars });
+    return { ...bounded, strategy: "compact-bounded" };
+  }
+  return { text, included: eligible.length, total: eligible.length, keywords, candidates: eligible, strategy: "tiered-full" };
+}
+
+/**
+ * Query-aware shortlist: the entries whose catalog text matches the request
+ * get a richer description, and the rest of the catalog is left out. Refs keep
+ * their catalog-wide numbers so the model and the validator agree.
+ *
+ * If the query has no lexical hits at all (for example a language with no
+ * alias), this falls back to the compact full catalog instead of returning an
+ * empty list of candidates.
+ *
+ * @returns {{ text: string, included: number, total: number, keywords: string[], candidates: Array, strategy: string }}
+ */
+export function buildQueryAwareCatalog(tools, query, { limit = SHORTLIST_DEFAULT, maxChars = MAX_CATALOG_CHARS, richChars = 220, leanChars = 120 } = {}) {
+  const eligible = selectEligible(tools);
+  const keywords = queryKeywords(query);
+  const scored = eligible
+    .map((tool) => ({ tool, score: scoreTool(tool, keywords) }))
+    .sort((a, b) => b.score - a.score || a.tool.ref - b.tool.ref);
+  const withHits = scored.filter((row) => row.score > 0);
+  if (!withHits.length) {
+    return { ...buildCompactCatalog(eligible, query, { maxChars }), strategy: "compact-fallback" };
+  }
+  const shortlist = withHits.slice(0, Math.max(10, limit)).map((row) => row.tool);
+  const rich = new Set(shortlist.slice(0, 20).map((tool) => tool.ref));
+  const render = (list, lean) => {
+    const byCat = new Map();
+    for (const tool of list) {
+      if (!byCat.has(tool.category)) byCat.set(tool.category, { name: tool.categoryName || tool.category, tools: [] });
+      byCat.get(tool.category).tools.push(tool);
+    }
+    const lines = [];
+    for (const [id, category] of byCat) {
+      lines.push(`## ${category.name} (${id})`);
+      for (const tool of category.tools) {
+        const description = cutCodePoints(tool.description, rich.has(tool.ref) ? richChars : lean);
+        lines.push(description ? `${tool.ref}|${tool.name}|${description}` : `${tool.ref}|${tool.name}`);
+      }
+    }
+    return lines.join("\n");
+  };
+  let kept = shortlist;
+  let text = render(kept, leanChars);
+  for (const lean of [leanChars, 90, 70, 55, 40]) {
+    text = render(kept, lean);
+    if (text.length <= maxChars) break;
+  }
+  while (text.length > maxChars && kept.length > 10) {
+    kept = kept.slice(0, -1);
+    text = render(kept, 40);
+  }
+  const candidates = [...kept].sort((a, b) => a.ref - b.ref);
+  return { text, included: candidates.length, total: eligible.length, keywords, candidates, strategy: "query-aware" };
+}
+
 /** System instructions stay in the system role. Catalog text and the visitor request are JSON data. */
-export function buildMessages(query, catalogText) {
+export function buildMessages(query, catalogText, requirements = null) {
   const payload = JSON.stringify({
     catalog: String(catalogText || ""),
     request: String(query || ""),
+    ...(requirements ? { requirements } : {}),
   });
   return [
     { role: "system", content: SYSTEM_PROMPT },
@@ -269,62 +397,240 @@ function cleanReason(value) {
   return cutCodePoints(text, MAX_REASON_CHARS);
 }
 
-const CONSTRAINT_CUES = [
-  { id: "commercial-use", cues: [/commercial use/gi, /commercially/gi, /commercial licen[sc]e/gi, /commercial products?/gi, /in a commercial\b/gi, /व्यावसायिक उपयोग/gi] },
-  { id: "free-access", cues: [/\bfree\b/gi, /मुफ्त/gi, /निः?शुल्क/gi] },
-  { id: "open-source", cues: [/open[- ]source/gi, /\boss\b/gi] },
+/* ------------------------------------------------------------------ *
+ * Requirement interpretation.
+ *
+ * One query can state several independent conditions:
+ * "free video editor with no signup and offline" is three conditions.
+ * Each condition is therefore read from its own clause. A negation in one
+ * clause must never suppress a different clause.
+ *
+ * Every catalog description is then classified as supported, contradicted
+ * or unknown for each condition. Only "supported" satisfies a mandatory
+ * condition. Absent evidence stays unknown; it never becomes support.
+ * ------------------------------------------------------------------ */
+
+export const SUPPORTED = "supported";
+export const CONTRADICTED = "contradicted";
+export const UNKNOWN = "unknown";
+
+const CLAUSE_BREAK = /\s*(?:[,;.!?\u0964\u3002]|\band\b|\bbut\b|\bwith\b|\bwhile\b|\bplus\b|\balso\b|\bthen\b)\s*/gi;
+const NEGATION_BEFORE = /\b(?:not|no|never|without|don'?t|do not|does not|did not|isn'?t|aren'?t|can'?t|cannot|avoid|except|excluding|non-?)\b(?:\s+[\p{L}\p{N}]+){0,5}\s*$/iu;
+const PREFERENCE = /\b(?:preferably|prefer|ideally|optional(?:ly)?|if possible|when possible|if available|would be nice|nice to have|doesn'?t have to be|not necessarily)\b/iu;
+
+function queryClauses(text) {
+  return String(text || "")
+    .split(CLAUSE_BREAK)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+}
+
+/** True when the matched words are introduced by a negation inside the same clause. */
+function negatedAt(clause, index) {
+  return NEGATION_BEFORE.test(clause.slice(0, index));
+}
+
+/**
+ * Pricing intent. The categories are kept apart because "free tier is fine"
+ * must not become "the tool must be free".
+ */
+const PRICING_RULES = [
+  { mode: "no-subscription", test: /\bno (?:subscription|recurring (?:fee|payment)|monthly fee)\b|\bone[- ]time (?:payment|fee|purchase)\b|\bpay once\b|\blifetime licen[sc]e\b/iu },
+  { mode: "no-free-trial", test: /\bno free trials?\b|\bwithout (?:a )?free trial\b|\bnot a free trial\b/iu },
+  { mode: "free-trial-ok", test: /\bfree trial (?:is )?(?:fine|ok|okay|acceptable|works|would work|enough)\b|\btrial (?:version )?(?:is )?(?:fine|ok|okay|acceptable)\b/iu },
+  { mode: "free-tier-ok", test: /\bfree (?:tier|plan|version|account) (?:is )?(?:fine|ok|okay|acceptable|works|would work|enough)\b|\bfreemium (?:is )?(?:fine|ok|okay|acceptable)\b|\bfree tier\b/iu },
+  { mode: "prefer-free", test: /\b(?:preferably|prefer|ideally|if possible|would like|nice if)\b[^,;.]{0,20}\bfree\b|\bfree\b[^,;.]{0,16}\b(?:if possible|preferred|preferably|would be nice|is a plus)\b/iu },
+  { mode: "paid-ok", test: /\bpaid (?:tools?|ones?|apps?|plans?)?\s*(?:are|is)?\s*(?:fine|ok|okay|acceptable)\b|\bdon'?t mind paying\b|\bwilling to pay\b|\bhappy to pay\b|\bcan pay\b/iu },
+  { mode: "free-required", test: /\bfree\b|\bno (?:cost|payment|charge|fee)\b|\bzero[- ]cost\b|\bwithout paying\b|मुफ्त|निः?शुल्क/iu },
 ];
 
-function requirementApplies(query, index, length) {
-  const before = query.slice(Math.max(0, index - 48), index);
-  const after = query.slice(index + length, index + length + 28);
-  if (/(?:\b(?:not|no|never|without|don'?t|do not|isn'?t|aren'?t)\b(?:\s+\w+){0,6}\s*|\bnon-?)$/i.test(before)) return false;
-  if (/\b(?:preferably|prefer|ideally|optional(?:ly)?|if possible|when possible|if available)\b/i.test(`${before} ${after}`)) return false;
-  return true;
+function pricingIntent(text) {
+  for (const rule of PRICING_RULES) {
+    const match = rule.test.exec(text);
+    if (!match) continue;
+    if (negatedAt(text, match.index) && rule.mode !== "no-subscription") return { mode: "negated-free", word: match[0] };
+    return { mode: rule.mode, word: match[0] };
+  }
+  return { mode: "none", word: "" };
 }
 
-/** Mandatory pricing or licensing conditions. Preferences and negated wording are ignored. */
-export function requiredConstraints(query) {
+/** Query cues for a condition. Order defines the reported order. */
+const REQUIREMENT_CUES = [
+  { id: "commercial-output-rights", cues: [/\bcommercial (?:rights?|use|licen[sc]e)\b\s+(?:of|for|on|to)\s+(?:the\s+)?(?:generated|output|images?|content|artwork|videos?)\b/giu, /\b(?:generated|output)\s+(?:images?|content|artwork|videos?)\b[^,;.]{0,30}\bcommercial (?:rights?|use)\b/giu] },
+  { id: "commercial-use", cues: [/commercial use/giu, /commercially/giu, /commercial licen[sc]e/giu, /commercial products?/giu, /\bin a commercial\b/giu, /व्यावसायिक उपयोग/giu] },
+  { id: "open-source", cues: [/open[- ]source/giu, /\boss\b/giu] },
+  { id: "no-subscription", cues: [] },
+  { id: "no-registration", cues: [/\bno (?:sign[- ]?up|registration|account)\b/giu, /\bwithout\b[^,;.]{0,24}\b(?:account|sign[- ]?up|registration|login)\b/giu, /\bno login\b/giu, /\banonymous(?:ly)?\b/giu] },
+  { id: "offline", cues: [/\boffline\b/giu, /\bwithout (?:an? )?internet\b/giu, /\bno internet\b/giu] },
+  { id: "local-execution", cues: [/\blocally\b/giu, /\blocal (?:ai|llm|models?|inference|execution)\b/giu, /\bon[- ]device\b/giu, /\bon my (?:own )?(?:computer|laptop|machine)\b/giu, /\bself[- ]hosted\b/giu] },
+  { id: "platform-windows", cues: [/\bwindows\b/giu] },
+  { id: "platform-macos", cues: [/\bmacos\b/giu, /\bmac os\b/giu] },
+  { id: "platform-linux", cues: [/\blinux\b/giu] },
+];
+
+/**
+ * Reads one query into its conditions.
+ * @returns {{required: string[], preferred: string[], excluded: string[], pricing: string}}
+ */
+export function analyzeRequirements(query) {
   const text = String(query || "");
+  const clauses = queryClauses(text);
   const required = [];
-  for (const constraint of CONSTRAINT_CUES) {
-    let applies = false;
-    for (const cue of constraint.cues) {
-      for (const match of text.matchAll(cue)) {
-        if (requirementApplies(text, match.index, match[0].length)) applies = true;
+  const preferred = [];
+  const excluded = [];
+  const add = (list, id) => {
+    if (!list.includes(id)) list.push(id);
+  };
+
+  const pricing = pricingIntent(text);
+  if (pricing.mode === "free-required") add(required, "free-access");
+  if (pricing.mode === "prefer-free" || pricing.mode === "free-tier-ok") add(preferred, "free-access");
+  if (pricing.mode === "free-trial-ok") add(preferred, "free-trial");
+  if (pricing.mode === "paid-ok") add(preferred, "paid-is-acceptable");
+  if (pricing.mode === "no-subscription") add(required, "no-subscription");
+  if (pricing.mode === "no-free-trial") add(required, "no-free-trial");
+  if (pricing.mode === "negated-free") add(excluded, "free-access");
+
+  const outputRights = REQUIREMENT_CUES[0].cues.some((cue) => new RegExp(cue.source, cue.flags).test(text));
+
+  for (const rule of REQUIREMENT_CUES) {
+    if (!rule.cues.length) continue;
+    if (rule.id === "commercial-use" && outputRights) continue;
+    for (const clause of clauses) {
+      let found = null;
+      let negated = false;
+      for (const cue of rule.cues) {
+        const scan = new RegExp(cue.source, cue.flags.includes("g") ? cue.flags : `${cue.flags}g`);
+        for (const match of clause.matchAll(scan)) {
+          const isNegated = negatedAt(clause, match.index);
+          if (isNegated) {
+            negated = true;
+            continue;
+          }
+          found = match[0];
+          break;
+        }
+        if (found) break;
+      }
+      if (found) {
+        if (PREFERENCE.test(clause)) add(preferred, rule.id);
+        else add(required, rule.id);
+      } else if (negated && !excluded.includes(rule.id)) {
+        add(excluded, rule.id);
       }
     }
-    if (applies) required.push(constraint.id);
   }
-  return required;
+
+  const order = [
+    "commercial-output-rights", "commercial-use", "free-access", "free-trial", "paid-is-acceptable",
+    "open-source", "no-subscription", "no-free-trial", "no-registration", "offline", "local-execution",
+    "platform-windows", "platform-macos", "platform-linux",
+  ];
+  const sorted = (list) => order.filter((id) => list.includes(id));
+  return { required: sorted(required), preferred: sorted(preferred), excluded: sorted(excluded), pricing: pricing.mode };
 }
 
-function hasContradiction(text) {
-  return /\b(?:non-?commercial|not for commercial|no commercial use|personal use only|all rights reserved|proprietary|no redistribution)\b/i.test(text);
+/** Mandatory conditions. Preferences and negated wording are ignored. */
+export function requiredConstraints(query) {
+  return analyzeRequirements(query).required;
 }
 
-function supportsCommercialUse(text) {
-  if (hasContradiction(text)) return false;
-  return /\b(?:commercial use (?:is )?(?:allowed|permitted|supported)|(?:allowed|permitted) for commercial use|free for commercial use|mit license|licensed under (?:the )?mit|apache(?:[ -]?2(?:\.0)?)? license|bsd license|isc license|cc0|public domain|commercially licensed)\b/i.test(text);
+/**
+ * Catalog evidence for one condition.
+ * Contradiction wins unless the contradicting words are themselves negated.
+ */
+const EVIDENCE_RULES = {
+  "commercial-output-rights": {
+    positive: [/\bcommercial (?:use|rights?)\b[^,;.]{0,40}\b(?:generated|output|images?|content|artwork|videos?)\b/giu, /\byou own the (?:generated|output|images?|content)\b/giu],
+    contradiction: [/\bnon-?commercial (?:use|rights?)\b/giu, /\bpersonal use only\b/giu],
+  },
+  "commercial-use": {
+    positive: [/\bcommercial use (?:is )?(?:allowed|permitted|supported)\b/giu, /\b(?:allowed|permitted|free) for commercial use\b/giu, /\bmit licen[sc]ed?\b/giu, /\bapache(?:[- ]?2(?:\.0)?)? licen[sc]ed?\b/giu, /\bbsd licen[sc]ed?\b/giu, /\bisc licen[sc]ed?\b/giu, /\blicensed under (?:the )?(?:mit|apache|gpl|bsd|isc)\b/giu, /\bcc0\b/giu, /\bpublic domain\b/giu, /\bcommercially licen[sc]ed\b/giu],
+    contradiction: [/\bnon-?commercial\b/giu, /\bnot for commercial\b/giu, /\bno commercial use\b/giu, /\bpersonal use only\b/giu, /\ball rights reserved\b/giu, /\bno redistribution\b/giu],
+  },
+  "free-access": {
+    positive: [/\bfree\b/giu],
+    contradiction: [/\bpaid only\b/giu, /\bsubscription only\b/giu, /\bnot free\b/giu],
+    mask: [/\bfree trials?\b/giu, /\bfree tiers?\b/giu, /\bfreemium\b/giu, /\bfree plans?\b/giu, /\bfree accounts?\b/giu],
+  },
+  "no-subscription": {
+    positive: [/\bno subscription\b/giu, /\bone[- ]time (?:payment|purchase|fee)\b/giu, /\bpay once\b/giu, /\blifetime licen[sc]e\b/giu, /\bno recurring (?:fee|payment)s?\b/giu],
+    contradiction: [/\bmonthly subscription\b/giu, /\bsubscription required\b/giu, /\bper month\b/giu],
+  },
+  "open-source": {
+    positive: [/\bopen[- ]source\b/giu, /\bmit licen[sc]ed?\b/giu, /\bapache(?:[- ]?2(?:\.0)?)? licen[sc]ed?\b/giu, /\bgpl\b/giu, /\bbsd licen[sc]ed?\b/giu, /\bisc licen[sc]ed?\b/giu, /\blicensed under (?:the )?(?:mit|apache|gpl|bsd|isc)\b/giu],
+    contradiction: [/\bnot open[- ]source\b/giu, /\bclosed[- ]source\b/giu, /\bproprietary\b/giu, /\ball rights reserved\b/giu],
+  },
+  "no-registration": {
+    positive: [/\bno (?:sign[- ]?up|registration|account)\b/giu, /\bwithout (?:an? )?(?:[\p{L}\p{N}]+ ){0,2}(?:account|sign[- ]?up|registration|login)\b/giu, /\banonymous(?:ly)?\b/giu, /\bno login\b/giu, /\bno account needed\b/giu],
+    contradiction: [/\b(?:requires?|must|need to) (?:an? )?(?:account|sign[- ]?up|registration|login)\b/giu, /\bsign[- ]?(?:in|up)\b/giu, /\blog ?in\b/giu, /\bcreate an account\b/giu],
+  },
+  "offline": {
+    positive: [/\b(?:works?|runs?|operates?|functions?|available) (?:fully |completely |entirely )?offline\b/giu, /\boffline (?:mode|use|support|access)\b/giu, /\bwithout (?:an? )?internet (?:connection)?\b/giu, /\bno internet (?:connection )?(?:required|needed)\b/giu, /\boffline after installation\b/giu],
+    contradiction: [/\bcloud[- ]only\b/giu, /\brequires? (?:an? )?internet\b/giu, /\bneeds? internet\b/giu, /\bno offline\b/giu, /\bonline only\b/giu],
+  },
+  "local-execution": {
+    positive: [/\bruns? (?:completely |fully |entirely )?locally\b/giu, /\blocal (?:inference|execution|models?|runtimes?|llms?)\b/giu, /\bon-?device\b/giu, /\bself[- ]hosted\b/giu, /\bon your (?:own )?(?:computer|machine|laptop)\b/giu, /\blocally on your\b/giu, /\boffline desktop (?:app|application)\b/giu],
+    contradiction: [/\bcloud[- ]only\b/giu, /\bcloud processing\b/giu, /\brequires? (?:cloud|an? internet)\b/giu, /\bnot (?:run|work|execute)s? locally\b/giu, /\bbrowser only\b/giu],
+  },
+  "no-free-trial": {
+    positive: [/\bno (?:free )?trial\b/giu, /\bwithout (?:a )?trial\b/giu, /\bpaid only\b/giu],
+    contradiction: [/\bfree trial\b/giu],
+  },
+  "platform-windows": {
+    positive: [/\bwindows\b/giu],
+    contradiction: [/\bnot (?:for|on) windows\b/giu, /\bno windows\b/giu, /\bmacos only\b/giu, /\blinux only\b/giu],
+  },
+  "platform-macos": {
+    positive: [/\bmacos\b/giu, /\bmac os\b/giu],
+    contradiction: [/\bnot (?:for|on) mac(?:os)?\b/giu, /\bwindows only\b/giu, /\blinux only\b/giu],
+  },
+  "platform-linux": {
+    positive: [/\blinux\b/giu],
+    contradiction: [/\bnot (?:for|on) linux\b/giu, /\bwindows only\b/giu, /\bmacos only\b/giu],
+  },
+};
+
+function scanUnnegated(text, pattern, { ignore = [] } = {}) {
+  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  for (const match of text.matchAll(new RegExp(pattern.source, flags))) {
+    if (ignore.some((range) => match.index >= range[0] && match.index < range[1])) continue;
+    if (negatedAt(text, match.index)) continue;
+    return match[0];
+  }
+  return null;
 }
 
-function supportsFreeAccess(text) {
-  if (/\b(?:not|never|isn'?t|aren'?t) free\b/i.test(text)) return false;
-  const masked = text.replace(/\bfree trials?\b/gi, " ").replace(/\bfree tiers?\b/gi, " ").replace(/\bfreemium\b/gi, " ");
-  return /\bfree\b/i.test(masked);
-}
-
-function supportsOpenSource(text) {
-  if (hasContradiction(text)) return false;
-  return /\b(?:open[- ]source|mit license|apache(?:[ -]?2(?:\.0)?)? license|gpl|bsd license|isc license)\b/i.test(text);
+/** @returns {"supported"|"contradicted"|"unknown"} */
+export function constraintEvidence(description, constraint) {
+  const rules = EVIDENCE_RULES[constraint];
+  if (!rules) return UNKNOWN;
+  let text = String(description || "");
+  const masked = [];
+  for (const mask of rules.mask || []) {
+    const flags = mask.flags.includes("g") ? mask.flags : `${mask.flags}g`;
+    for (const match of [...text.matchAll(new RegExp(mask.source, flags))]) {
+      masked.push([match.index, match.index + match[0].length]);
+    }
+    text = text.replace(new RegExp(mask.source, flags), (value) => " ".repeat(value.length));
+  }
+  for (const pattern of rules.contradiction) {
+    if (scanUnnegated(text, pattern)) return CONTRADICTED;
+  }
+  let positiveSeen = false;
+  for (const pattern of rules.positive) {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+    for (const match of text.matchAll(new RegExp(pattern.source, flags))) {
+      if (masked.some((range) => match.index >= range[0] && match.index < range[1])) continue;
+      positiveSeen = true;
+      if (!negatedAt(text, match.index)) return SUPPORTED;
+    }
+  }
+  return positiveSeen ? CONTRADICTED : UNKNOWN;
 }
 
 export function supportsConstraint(description, constraint) {
-  const text = String(description || "");
-  if (constraint === "commercial-use") return supportsCommercialUse(text);
-  if (constraint === "free-access") return supportsFreeAccess(text);
-  if (constraint === "open-source") return supportsOpenSource(text);
-  return false;
+  return constraintEvidence(description, constraint) === SUPPORTED;
 }
 
 export function catalogHasConstraintSupport(query, tools) {
@@ -334,48 +640,115 @@ export function catalogHasConstraintSupport(query, tools) {
 }
 
 /**
- * Drops grounded picks that do not explicitly meet a mandatory pricing or
- * licensing constraint. An empty result is abstention, not an invalid model response.
+ * Drops grounded picks that do not explicitly meet every mandatory condition.
+ * An empty result is abstention, not an invalid model response.
  */
 export function applyRequestConstraints(query, picks, tools) {
   const required = requiredConstraints(query);
-  if (!required.length) return { required, picks: picks || [] };
+  if (!required.length) return { required, picks: picks || [], dropped: 0 };
   const byId = new Map((tools || []).map((tool) => [tool.id, tool]));
   const kept = [];
   for (const pick of picks || []) {
     const tool = byId.get(pick.id);
     if (tool && required.every((constraint) => supportsConstraint(tool.description, constraint))) kept.push(pick);
   }
-  return { required, picks: kept };
+  return { required, picks: kept, dropped: (picks || []).length - kept.length };
+}
+
+/* Claim categories that must be grounded by the catalog description. */
+const CLAIM_RULES = [
+  { id: "pricing", test: /\b(?:free|paid|price|pricing|cost|subscription|trial|freemium|cheap|expensive|per month|per year)\b/iu, evidence: /\b(?:free|paid|price|pricing|cost|subscription|trial|freemium|per month|per year)\b/iu },
+  { id: "licensing", test: /\b(?:open[- ]source|licen[sc]e|commercial use|commercial rights?|\bmit\b|apache|gpl)\b/iu, evidence: /\b(?:open[- ]source|licen[sc]e|commercial use|commercial rights?|\bmit\b|apache|gpl)\b/iu },
+  { id: "registration", test: /\b(?:sign[- ]?up|registration|register|account|login|log in)\b/iu, evidence: /\b(?:sign[- ]?up|registration|register|account|login|log in)\b/iu },
+  { id: "offline", test: /\b(?:offline|internet access|works online|cloud)\b/iu, evidence: /\b(?:offline|internet|cloud)\b/iu },
+  { id: "platform", test: /\b(?:windows|macos|mac os|linux|android|ios)\b/iu, evidence: /\b(?:windows|macos|mac os|linux|android|ios)\b/iu },
+  { id: "hardware", test: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu, evidence: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu },
+  { id: "privacy", test: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu, evidence: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu },
+  { id: "performance", test: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu, evidence: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu },
+];
+
+/** Claim categories in a generated explanation that the description does not mention. */
+export function unsupportedClaims(reason, description) {
+  const text = String(reason || "");
+  const desc = String(description || "");
+  return CLAIM_RULES.filter((rule) => rule.test.test(text) && !rule.evidence.test(desc)).map((rule) => rule.id);
+}
+
+/** A deterministic explanation taken from the catalog description, never from a claim. */
+export function fallbackReason(tool) {
+  const text = cleanReason(tool?.description);
+  if (!text) return null;
+  return cutCodePoints(text, 180);
 }
 
 /**
  * Accepts integer refs that belong to this request's included candidates.
  * A valid empty list is a no-match. Entries that are all invalid are an error.
+ *
+ * Every pick needs an explanation. An empty reason is replaced by the entry's
+ * own catalog description. An explanation that claims price, licensing,
+ * platform, registration, offline, hardware, privacy or performance facts that
+ * the description does not mention is replaced the same way. If there is no
+ * description to fall back to, the pick is rejected.
  */
 export function validatePicks(rawPicks, candidates) {
   if (!Array.isArray(rawPicks)) return { ok: false, picks: [], rejected: 0, reason: "shape" };
   const byRef = new Map((candidates || []).map((tool) => [tool.ref, tool]));
+  const byId = new Map((candidates || []).map((tool) => [tool.id, tool]));
   const picks = [];
   const seen = new Set();
   let rejected = 0;
+  // Models sometimes quote the ref or return the catalog id instead. Both are
+  // accepted only when they resolve to this request's candidate set, so the
+  // response stays grounded. A free-form name or URL is never accepted.
+  const resolveCandidate = (pick) => {
+    if (!pick || typeof pick !== "object") return null;
+    const id = typeof pick.id === "string" && pick.id.trim() ? pick.id.trim() : "";
+    const hasRef = pick.ref != null && pick.ref !== "";
+    let fromRef = null;
+    if (typeof pick.ref === "number" && Number.isInteger(pick.ref)) fromRef = byRef.get(pick.ref) || null;
+    else if (typeof pick.ref === "string" && /^\d{1,6}$/.test(pick.ref.trim())) fromRef = byRef.get(Number(pick.ref.trim())) || null;
+    const fromId = id ? byId.get(id) || null : null;
+    // A present reference that does not resolve, or that names a different entry
+    // than the id, is rejected. An outside URL on the pick is ignored: the
+    // catalog entry is the only destination.
+    if (hasRef && !fromRef) return null;
+    if (fromRef && id && fromRef.id !== id) return null;
+    return fromRef || fromId || null;
+  };
+  let regrounded = 0;
   for (const pick of rawPicks) {
     if (picks.length >= MAX_PICKS) {
       rejected += 1;
       continue;
     }
-    const ref = pick && typeof pick === "object" && typeof pick.ref === "number" && Number.isInteger(pick.ref) ? pick.ref : null;
-    const tool = ref == null ? null : byRef.get(ref) || null;
-    const reason = tool ? cleanReason(pick.reason) : null;
-    if (!tool || reason == null || seen.has(tool.id)) {
+    const tool = resolveCandidate(pick);
+    if (!tool || seen.has(tool.id)) {
+      rejected += 1;
+      continue;
+    }
+    let reason = cleanReason(pick.reason);
+    if (!reason) {
+      reason = fallbackReason(tool);
+      if (reason) regrounded += 1;
+    } else if (unsupportedClaims(reason, tool.description).length) {
+      const grounded = fallbackReason(tool);
+      if (!grounded) {
+        rejected += 1;
+        continue;
+      }
+      reason = grounded;
+      regrounded += 1;
+    }
+    if (!reason) {
       rejected += 1;
       continue;
     }
     seen.add(tool.id);
     picks.push({ id: tool.id, reason });
   }
-  if (rawPicks.length > 0 && picks.length === 0) return { ok: false, picks: [], rejected, reason: "ungrounded" };
-  return { ok: true, picks, rejected };
+  if (rawPicks.length > 0 && picks.length === 0) return { ok: false, picks: [], rejected, regrounded, reason: "ungrounded" };
+  return { ok: true, picks, rejected, regrounded };
 }
 
 /** Best-effort in-memory sliding-window limiter. It is not shared across serverless instances. */
@@ -435,9 +808,18 @@ export async function readBoundedBody(request, maxBytes = MAX_BODY_BYTES) {
 }
 
 /**
- * Calls NVIDIA NIM. Returns status and optional token counts. Never returns the upstream body.
+ * The Netlify synchronous function is cut off after 10 seconds. The previous
+ * live round recorded failures at 18.8 s and 21.1 s, so a 20 s inner timeout
+ * could never finish. 9.5 s leaves room for the catalog read and the response.
+ * No automatic retry: a retry after 9.5 s would spend the same platform budget.
  */
-export async function callNim({ apiKey, model, messages, timeoutMs = 20000, fetchImpl = fetch }) {
+export const NIM_TIMEOUT_MS = 9500;
+
+/**
+ * Calls NVIDIA NIM. Returns status, a failure kind and optional token counts.
+ * Never returns the upstream body.
+ */
+export async function callNim({ apiKey, model, messages, timeoutMs = NIM_TIMEOUT_MS, fetchImpl = fetch }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = Date.now();
@@ -454,13 +836,49 @@ export async function callNim({ apiKey, model, messages, timeoutMs = 20000, fetc
         max_tokens: 1500,
         stream: false,
         chat_template_kwargs: { enable_thinking: false, thinking: false },
+        // Documented for this model on integrate.api.nvidia.com. A diagnostic
+        // call confirms the hosted endpoint accepts it before the held-out set.
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "recommendations",
+            strict: true,
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                picks: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      ref: { type: "integer" },
+                      reason: { type: "string" },
+                    },
+                    required: ["ref", "reason"],
+                  },
+                },
+              },
+              required: ["picks"],
+            },
+          },
+        },
       }),
     });
-    if (!res.ok) return { ok: false, status: res.status, ms: Date.now() - started };
-    const data = await res.json();
+    if (!res.ok) {
+      const kind = res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate-limited" : res.status >= 500 ? "upstream" : "request";
+      return { ok: false, status: res.status, kind, ms: Date.now() - started };
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      return { ok: false, status: 502, kind: "invalid-body", ms: Date.now() - started };
+    }
     const message = data?.choices?.[0]?.message || {};
     const content = typeof message.content === "string" && message.content.trim() ? message.content : "";
-    if (!content) return { ok: false, status: 502, ms: Date.now() - started };
+    if (!content) return { ok: false, status: 502, kind: "empty-output", ms: Date.now() - started };
     const usage = data?.usage && typeof data.usage === "object"
       ? {
           promptTokens: Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : null,
@@ -468,9 +886,10 @@ export async function callNim({ apiKey, model, messages, timeoutMs = 20000, fetc
           totalTokens: Number.isFinite(data.usage.total_tokens) ? data.usage.total_tokens : null,
         }
       : null;
-    return { ok: true, status: res.status, content, ms: Date.now() - started, usage };
+    return { ok: true, status: res.status, kind: "ok", content, ms: Date.now() - started, usage };
   } catch (err) {
-    return { ok: false, status: err?.name === "AbortError" ? 504 : 502, ms: Date.now() - started };
+    const timeout = err?.name === "AbortError";
+    return { ok: false, status: timeout ? 504 : 502, kind: timeout ? "timeout" : "network", ms: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }

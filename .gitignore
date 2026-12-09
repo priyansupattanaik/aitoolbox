@@ -33,3 +33,6 @@ dist-ssr
 
 # Phase review evidence. Not part of the deployed site.
 /artifacts/
+
+# Project context pack (generated documentation, not part of the site)
+/project-context-pack/
