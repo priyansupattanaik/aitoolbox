@@ -11,7 +11,7 @@ export { normalizeQuery, MAX_BODY_BYTES };
 export const NIM_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions";
 // Chosen after a live comparison on NIM (Nov 2026). Override with NIM_MODEL. Do not switch models in code.
 export const DEFAULT_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
-export const PROMPT_VERSION = "2026-12-09-closure-v4";
+export const PROMPT_VERSION = "2026-12-10-intel-v6";
 export const MAX_CATALOG_CHARS = 42000;
 export const MAX_REASON_CHARS = 220;
 const LONG_DESC_CHARS = 150;
@@ -32,6 +32,9 @@ export const SYSTEM_PROMPT = [
   "A preference is not a requirement. When the request says a condition is optional or acceptable rather than needed, do not require it.",
   "Treat the right to use generated output commercially as different from the software license. Do not transfer one to the other.",
   "Prefer direct task matches over loosely related resources.",
+  "The supplied catalog already leaves out entries that contradict a mandatory requirement or a different kind of task. Recommend only from those entries.",
+  "When the data includes a task field, recommend only that kind of task. An image upscaler is not a text-to-image generator, and a video editor is not a video generator.",
+  "Each explanation must use only facts stated in that entry's catalog description. Do not add a capability, price, license, platform, hardware need or privacy claim the description does not state.",
   "Return up to five relevant recommendations. Return fewer when fewer are justified. Return an empty list when nothing is sufficiently relevant.",
   "For each recommendation, provide one concise explanation grounded in its catalog description and the visitor's request.",
   "Each explanation should be no more than 25 words where language conventions permit, and must satisfy the configured character limit.",
@@ -113,11 +116,48 @@ function scoreTool(tool, keywords) {
 
 const oneLine = (value) => String(value || "").replace(/[\s|]+/g, " ").trim();
 
-function cutCodePoints(text, max) {
+const LICENSE_GROUP = /\(((?:MIT|Apache(?:[- ]2(?:\.0)?)?|GPL(?:[- ][\d.]+)?|LGPL|BSD|ISC|CC0|MPL)(?:[- ][\d.]+)?)\)/iu;
+
+/**
+ * Shortens text at a word or clause boundary. A cut inside a word, or inside a
+ * licence note such as "(MIT)", changes the meaning of the sentence, so the cut
+ * stays on a boundary and keeps a licence qualifier when the text carries one.
+ */
+export function cutCodePoints(text, max) {
   const chars = [...text];
   if (max <= 0 || chars.length === 0) return "";
   if (chars.length <= max) return text;
-  return `${chars.slice(0, Math.max(0, max - 1)).join("").trimEnd()}…`;
+  const limit = Math.max(1, max - 1);
+  let slice = chars.slice(0, limit).join("").trimEnd();
+  const half = slice.length / 2;
+  const clause = Math.max(slice.lastIndexOf(", "), slice.lastIndexOf("; "), slice.lastIndexOf(" - "));
+  if (clause > half) slice = slice.slice(0, clause);
+  else {
+    const space = slice.lastIndexOf(" ");
+    if (space > half) slice = slice.slice(0, space);
+  }
+  slice = slice.replace(/[\s,;:–—-]+$/u, "");
+  // An unclosed group is meaningless ("… (MI"); drop it instead of showing it.
+  const opens = (slice.match(/\(/g) || []).length;
+  const closes = (slice.match(/\)/g) || []).length;
+  let cutGroup = false;
+  if (opens > closes) {
+    const open = slice.lastIndexOf("(");
+    if (open > 0) {
+      slice = slice.slice(0, open).replace(/[\s,;:–—-]+$/u, "");
+      cutGroup = true;
+    }
+  }
+  // Keep a licence qualifier that the cut removed, when it still fits.
+  if (cutGroup) {
+    const licence = String(text).match(LICENSE_GROUP);
+    if (licence && !slice.includes(licence[0])) {
+      const withLicence = `${slice} (${licence[1]})`;
+      if ([...withLicence].length + 1 <= max) slice = withLicence;
+    }
+  }
+  if (!slice) return "";
+  return `${slice}…`;
 }
 
 /**
@@ -558,7 +598,7 @@ const EVIDENCE_RULES = {
     contradiction: [/\bmonthly subscription\b/giu, /\bsubscription required\b/giu, /\bper month\b/giu],
   },
   "open-source": {
-    positive: [/\bopen[- ]source\b/giu, /\bmit licen[sc]ed?\b/giu, /\bapache(?:[- ]?2(?:\.0)?)? licen[sc]ed?\b/giu, /\bgpl\b/giu, /\bbsd licen[sc]ed?\b/giu, /\bisc licen[sc]ed?\b/giu, /\blicensed under (?:the )?(?:mit|apache|gpl|bsd|isc)\b/giu],
+    positive: [/\bopen[- ]source\b/giu, /\bmit licen[sc]ed?\b/giu, /\bapache(?:[- ]?2(?:\.0)?)? licen[sc]ed?\b/giu, /\bgpl\b/giu, /\bbsd licen[sc]ed?\b/giu, /\bisc licen[sc]ed?\b/giu, /\blicensed under (?:the )?(?:mit|apache|gpl|bsd|isc)\b/giu, /\((?:mit|apache(?:[- ]2(?:\.0)?)?|bsd|isc|(?:a|l)?gpl(?:[- ][\d.]+)?)\)/giu],
     contradiction: [/\bnot open[- ]source\b/giu, /\bclosed[- ]source\b/giu, /\bproprietary\b/giu, /\ball rights reserved\b/giu],
   },
   "no-registration": {
@@ -566,11 +606,11 @@ const EVIDENCE_RULES = {
     contradiction: [/\b(?:requires?|must|need to) (?:an? )?(?:account|sign[- ]?up|registration|login)\b/giu, /\bsign[- ]?(?:in|up)\b/giu, /\blog ?in\b/giu, /\bcreate an account\b/giu],
   },
   "offline": {
-    positive: [/\b(?:works?|runs?|operates?|functions?|available) (?:fully |completely |entirely )?offline\b/giu, /\boffline (?:mode|use|support|access)\b/giu, /\bwithout (?:an? )?internet (?:connection)?\b/giu, /\bno internet (?:connection )?(?:required|needed)\b/giu, /\boffline after installation\b/giu],
+    positive: [/\b(?:works?|runs?|operates?|functions?|available) (?:fully |completely |entirely )?offline\b/giu, /\boffline (?:mode|use|support|access)\b/giu, /\bwithout (?:an? )?internet (?:connection)?\b/giu, /\bno internet (?:connection )?(?:required|needed)\b/giu, /\boffline after installation\b/giu, /\boffline\b(?!\s+(?:files?|storage|backups?|copies|sync|syncs?))/giu],
     contradiction: [/\bcloud[- ]only\b/giu, /\brequires? (?:an? )?internet\b/giu, /\bneeds? internet\b/giu, /\bno offline\b/giu, /\bonline only\b/giu],
   },
   "local-execution": {
-    positive: [/\bruns? (?:completely |fully |entirely )?locally\b/giu, /\blocal (?:inference|execution|models?|runtimes?|llms?)\b/giu, /\bon-?device\b/giu, /\bself[- ]hosted\b/giu, /\bon your (?:own )?(?:computer|machine|laptop)\b/giu, /\blocally on your\b/giu, /\boffline desktop (?:app|application)\b/giu],
+    positive: [/\bruns? (?:completely |fully |entirely )?locally\b/giu, /\blocal (?:inference|execution|models?|runtimes?|llms?)\b/giu, /\bon-?device\b/giu, /\bself[- ]hosted\b/giu, /\bon your (?:own )?(?:computer|machine|laptop)\b/giu, /\blocally on your\b/giu, /\boffline desktop (?:app|application)\b/giu, /\b(?:transcri\w*|process\w*|run\w*|execut\w*|render\w*|generat\w*|train\w*)\b[^,;.]{0,16}\blocally\b/giu],
     contradiction: [/\bcloud[- ]only\b/giu, /\bcloud processing\b/giu, /\brequires? (?:cloud|an? internet)\b/giu, /\bnot (?:run|work|execute)s? locally\b/giu, /\bbrowser only\b/giu],
   },
   "no-free-trial": {
@@ -606,6 +646,8 @@ export function constraintEvidence(description, constraint) {
   const rules = EVIDENCE_RULES[constraint];
   if (!rules) return UNKNOWN;
   let text = String(description || "");
+  // "no subscription (MIT)" negates the subscription, not the license token.
+  if (constraint === "open-source") text = text.replace(/\bno subscription\b/giu, (value) => " ".repeat(value.length));
   const masked = [];
   for (const mask of rules.mask || []) {
     const flags = mask.flags.includes("g") ? mask.flags : `${mask.flags}g`;
@@ -655,23 +697,340 @@ export function applyRequestConstraints(query, picks, tools) {
   return { required, picks: kept, dropped: (picks || []).length - kept.length };
 }
 
-/* Claim categories that must be grounded by the catalog description. */
-const CLAIM_RULES = [
-  { id: "pricing", test: /\b(?:free|paid|price|pricing|cost|subscription|trial|freemium|cheap|expensive|per month|per year)\b/iu, evidence: /\b(?:free|paid|price|pricing|cost|subscription|trial|freemium|per month|per year)\b/iu },
-  { id: "licensing", test: /\b(?:open[- ]source|licen[sc]e|commercial use|commercial rights?|\bmit\b|apache|gpl)\b/iu, evidence: /\b(?:open[- ]source|licen[sc]e|commercial use|commercial rights?|\bmit\b|apache|gpl)\b/iu },
-  { id: "registration", test: /\b(?:sign[- ]?up|registration|register|account|login|log in)\b/iu, evidence: /\b(?:sign[- ]?up|registration|register|account|login|log in)\b/iu },
-  { id: "offline", test: /\b(?:offline|internet access|works online|cloud)\b/iu, evidence: /\b(?:offline|internet|cloud)\b/iu },
-  { id: "platform", test: /\b(?:windows|macos|mac os|linux|android|ios)\b/iu, evidence: /\b(?:windows|macos|mac os|linux|android|ios)\b/iu },
-  { id: "hardware", test: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu, evidence: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu },
-  { id: "privacy", test: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu, evidence: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu },
-  { id: "performance", test: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu, evidence: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu },
+/**
+ * Task kinds the directory can tell apart. A category id is supporting evidence
+ * only when the description does not contradict the requested kind.
+ * Positive evidence is a description or name. Unknown stays out of the fitted set.
+ */
+const CAPABILITIES = [
+  {
+    id: "background-removal",
+    request: /\b(?:remove (?:the )?background|background remov\w*)\b/iu,
+    positive: /\b(?:background remov\w*|remove (?:the )?background|cut ?out the background|transparent background)\b/iu,
+    contradict: /\b(?:upscal\w*|text[- ]to[- ]image)\b/iu,
+  },
+  {
+    id: "image-enhancement",
+    request: /\b(?:upscal\w*|enhance (?:an? )?(?:photos?|images?)|image enhanc\w*)\b/iu,
+    positive: /\b(?:upscal\w*|enhance (?:photos?|images?)|image enhanc\w*|super[- ]resolution)\b/iu,
+    contradict: /\b(?:text[- ]to[- ]image|image generation)\b/iu,
+  },
+  {
+    id: "image-generation",
+    request: /\b(?:text[- ]to[- ]image|image generators?|generat(?:e|ing) (?:an? )?(?:images?|pictures?)|create (?:an? )?images?|from a text description)\b/iu,
+    positive: /\b(?:text[- ]to[- ]image|txt2img|image (?:and|&) video generation|(?:ai|image|photo|art)\s+(?:generator|generation|maker|creator|studio)|(?:generat|creat)(?:e|es|ing)\s+(?:\w+\s+){0,2}(?:images?|pictures?|artwork|visuals?)|image generation|stable diffusion|diffusion model)\b/iu,
+    contradict: /\b(?:upscal\w*|enhance (?:photos?|images?)|background remov\w*|remove (?:the )?background)\b/iu,
+  },
+  {
+    id: "video-editing",
+    request: /\b(?:video editors?|edit(?:ing)? (?:a |my |the )?(?:videos?|footage))\b/iu,
+    positive: /\b(?:video editors?|edit(?:s|ing)? (?:videos?|footage)|film editor|editors?\b[^,;.]{0,24}\b(?:videos?|footage|clips?)\b|cut(?:s|ting)?\s+(?:\w+\s+){0,3}(?:videos?|clips?|footage))\b/iu,
+    contradict: /\b(?:text[- ]to[- ]video|video generators?)\b/iu,
+  },
+  {
+    id: "video-generation",
+    request: /\b(?:text[- ]to[- ]video|video generators?|generat(?:e|ing) (?:a |an? )?videos?|make (?:a |an? )?videos?)\b/iu,
+    positive: /\b(?:text[- ]to[- ]video|video generation|generat(?:e|es|ing) (?:a |an? )?videos?)\b/iu,
+    contradict: /\b(?:video editors?)\b/iu,
+  },
+  {
+    id: "transcription",
+    request: /\b(?:transcri(?:be|ption|bing)|speech[- ]to[- ]text)\b/iu,
+    positive: /\b(?:transcri(?:be|bes|bed|bing|ption|ptions|pt|pts)|speech[- ]to[- ]text)\b/iu,
+    contradict: /\b(?:text[- ]to[- ]speech|\btts\b)/iu,
+  },
+  {
+    id: "text-to-speech",
+    request: /\b(?:text[- ]to[- ]speech|\btts\b|read (?:this |my )?text aloud)/iu,
+    positive: /\b(?:text[- ]to[- ]speech|\btts\b|speech synthesis)\b/iu,
+    contradict: /\b(?:speech[- ]to[- ]text|transcri(?:be|ption))\b/iu,
+  },
+  {
+    id: "agent-development",
+    request: /\b(?:build (?:an? )?agents?|agent (?:framework|sdk|development)|coding agents?)\b/iu,
+    positive: /\b(?:coding agents?|agent framework|agent sdk)\b/iu,
+    contradict: null,
+  },
+  {
+    id: "writing",
+    request: /\b(?:writ(?:e|ing) (?:and edit|text|copy|(?:an? )?(?:emails?|letters?|posts?|essays?))|draft (?:an? )?(?:emails?|letters?|posts?)|help me write)\b/iu,
+    positive: /\b(?:writ(?:e|es|ing)|rewrit(?:e|ing)|grammar|paraphras\w*)\b/iu,
+    contradict: /\b(?:plagiarism detector|ai detector)\b/iu,
+  },
+  {
+    id: "productivity-automation",
+    request: /\b(?:automat(?:e|ing|ion) (?:my |a )?(?:workflow|inbox|email|calendar)|workflow automation|help me automate)\b/iu,
+    positive: /\b(?:automat\w*|workflows?)\b/iu,
+    contradict: /\b(?:coding agent|mcp server)\b/iu,
+  },
 ];
 
-/** Claim categories in a generated explanation that the description does not mention. */
+const CAPABILITY_CLAIMS = [
+  { id: "image-generation", test: /\b(?:text[- ]to[- ]image|image generation|from a text description|image creation from text|creat(?:e|ing) images? from|generat(?:e|es|ing) images? from)\b/iu },
+  { id: "image-enhancement", test: /\b(?:upscal\w*|enhance(?:s|d)? (?:photos?|images?))\b/iu },
+  { id: "background-removal", test: /\b(?:remove(?:s|d)? the background|background removal)\b/iu },
+  { id: "video-generation", test: /\b(?:text[- ]to[- ]video|generat(?:e|es|ing) videos?)\b/iu },
+  { id: "video-editing", test: /\b(?:video editors?|edit(?:s|ing) videos?)\b/iu },
+  { id: "transcription", test: /\b(?:transcri(?:be|bes|ption)|speech[- ]to[- ]text)\b/iu },
+  { id: "text-to-speech", test: /\b(?:text[- ]to[- ]speech|reads? (?:text )?aloud)\b/iu },
+];
+
+function capabilityById(id) {
+  return CAPABILITIES.find((item) => item.id === id) || null;
+}
+
+/** The requested kind of tool, or null when the query does not name one. */
+export function requestedCapability(query) {
+  const text = String(query || "");
+  for (const capability of CAPABILITIES) {
+    const match = capability.request.exec(text);
+    if (!match) continue;
+    if (negatedAt(text, match.index)) continue;
+    return capability.id;
+  }
+  return null;
+}
+
+/**
+ * A supporting resource is a component that people use to build a solution:
+ * a LoRA or checkpoint, a plugin or SDK, a CUDA kernel, an aligner or a
+ * compositor node. It can be the right answer for someone who asks for that
+ * component, but its category does not make it a direct solution.
+ */
+const COMPONENT_WORDS = /\b(?:lora|lycoris|textual inversion|checkpoint|safetensors|gguf|model weights?|embeddings?|adapter|plugin|extension|add-?on|sdk|library|kernel|kernels|workflow|preset|node-based|compositor|aligner|alignment|diarizer|voice model|base model|fine-tune|fine-tuned)\b/iu;
+const SOLUTION_WORDS = /\b(?:app|application|editor|studio|website|web app|platform|suite|generator|tool|service|interface|dashboard|converter|maker|creator)\b/iu;
+
+/** True when the entry is a component, not a finished solution. */
+export function isSupportingResource(tool) {
+  const text = `${tool?.name || ""} ${tool?.description || ""}`;
+  if (!COMPONENT_WORDS.test(text)) return false;
+  return !SOLUTION_WORDS.test(text);
+}
+
+/** True when the visitor asks for a component by name, so components may fit. */
+export function wantsComponent(query) {
+  return /\b(?:lora|checkpoint|safetensors|gguf|weights?|embedding|adapter|plugin|extension|add-?on|sdk|library|kernel|workflow|preset|compositor|aligner|diarizer|base model|fine-tune)\b/iu.test(
+    String(query || "")
+  );
+}
+
+/**
+ * True when the description positively supports this kind of task.
+ * Category membership is not evidence: a LoRA model, an aligner kernel and a
+ * compositor can sit in the same category as a direct solution without being
+ * one. Supporting resources fit only when the visitor asks for a component.
+ */
+export function toolFitsCapability(tool, capabilityId, { allowSupporting = false } = {}) {
+  const capability = capabilityById(capabilityId);
+  if (!capability) return true;
+  const text = `${tool?.name || ""} ${tool?.description || ""}`;
+  const positive = capability.positive.test(text);
+  const contradict = capability.contradict ? capability.contradict.test(text) : false;
+  if (contradict && !positive) return false;
+  if (isSupportingResource(tool)) return allowSupporting;
+  return positive;
+}
+
+function capabilityContradicted(tool, capabilityId) {
+  const capability = capabilityById(capabilityId);
+  if (!capability?.contradict) return false;
+  const text = `${tool?.name || ""} ${tool?.description || ""}`;
+  return capability.contradict.test(text) && !capability.positive.test(text);
+}
+
+/** Capability phrases in an explanation that the description itself does not contain. */
+function claimsMissingFromDescription(reason, tool) {
+  const hay = `${tool?.name || ""} ${tool?.description || ""}`;
+  return CAPABILITY_CLAIMS.filter((rule) => rule.test.test(String(reason || "")) && !rule.test.test(hay));
+}
+
+/** Claims in an explanation that name a task the description does not support. */
+export function unsupportedCapabilityClaims(reason, tool) {
+  return claimsMissingFromDescription(reason, tool).filter((rule) => !toolFitsCapability(tool, rule.id)).map((rule) => rule.id);
+}
+
+const REFINE_OPTIONS = [
+  { id: "writing", label: "Writing and communication", query: "Help me write and edit text", categories: ["text-generation"] },
+  { id: "research", label: "Research and learning", query: "Help me learn and research", categories: ["research"], match: /\b(?:learn|tutor|tutorial|research)\b/iu },
+  { id: "presentations", label: "Presentations and content", query: "Help me make a presentation", match: /\b(?:presentation|slides?|slide deck)\b/iu },
+  { id: "automation", label: "Automation", query: "Help me automate a workflow", categories: ["productivity"], match: /\b(?:automat\w*|workflows?)\b/iu },
+  { id: "software", label: "Software development", query: "Help me build software", categories: ["coding", "coding-agents"] },
+];
+
+/** Words that name no task on their own. A request built only from these is broad. */
+const GENERIC_QUERY_WORDS = new Set([
+  "help", "me", "us", "with", "my", "our", "a", "an", "the", "some", "any", "i", "we", "need", "needs", "want",
+  "look", "looking", "for", "find", "give", "show", "recommend", "suggest", "ai", "tool", "tools", "something",
+  "anything", "everything", "project", "projects", "task", "tasks", "job", "jobs", "work", "business", "school",
+  "office", "study", "studies", "daily", "life", "good", "best", "top", "new", "please", "using", "use", "get",
+  "and", "or", "of", "to", "it", "this", "that", "today", "now", "thing", "things", "stuff", "start", "starting",
+]);
+
+/** Constraint words describe a condition, not a task, so they do not make a request specific. */
+const CONSTRAINT_QUERY_WORDS = new Set([
+  "free", "paid", "cost", "offline", "online", "local", "locally", "cloud", "signup", "sign", "up", "registration",
+  "register", "account", "login", "anonymous", "open", "source", "subscription", "trial", "commercial", "windows",
+  "macos", "mac", "linux", "android", "ios", "privacy", "private", "cheap", "premium", "no", "without", "not",
+]);
+
+/** A broad request names no task. Mandatory constraints do not make it specific. */
+export function isBroadQuery(query) {
+  if (requestedCapability(query)) return false;
+  const words = (String(query || "").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).map((word) => word.replace(/[.-]+$/, ""));
+  if (!words.length) return false;
+  return words.every((word) => GENERIC_QUERY_WORDS.has(word) || CONSTRAINT_QUERY_WORDS.has(word));
+}
+
+function optionCovered(option, tools) {
+  return (tools || []).some((tool) => {
+    if (option.categories?.includes(tool.category)) return true;
+    if (option.match && option.match.test(`${tool.name} ${tool.description}`)) return true;
+    return false;
+  });
+}
+
+const CONSTRAINT_PHRASE = {
+  "free-access": "free",
+  "open-source": "open source",
+  "offline": "offline",
+  "local-execution": "local",
+  "no-registration": "no signup",
+  "no-subscription": "no subscription",
+  "no-free-trial": "no free trial",
+  "commercial-use": "commercial use",
+  "commercial-output-rights": "commercial rights for generated output",
+  "platform-windows": "Windows",
+  "platform-macos": "macOS",
+  "platform-linux": "Linux",
+};
+
+/**
+ * One short question with real catalog options. A mandatory condition in the
+ * original request is kept in every option and in `kept`, so the choice refines
+ * the request instead of replacing it.
+ */
+export function refinementForQuery(query, tools) {
+  const requirements = analyzeRequirements(query);
+  const kept = requirements.required.filter((id) => CONSTRAINT_PHRASE[id]).map((id) => CONSTRAINT_PHRASE[id]);
+  const options = REFINE_OPTIONS.filter((option) => optionCovered(option, tools)).map((option) => ({
+    id: option.id,
+    label: option.label,
+    query: kept.length ? `${option.query}, ${kept.join(", ")}` : option.query,
+  }));
+  if (!options.length) return null;
+  return { question: "What would you like help with?", options, kept };
+}
+
+/**
+ * Builds the model context from entries that already satisfy every mandatory
+ * constraint and the requested task. Unknown evidence is not treated as support.
+ * A query with no constraint and no task keeps the full tiered catalog.
+ */
+export function prepareRecommendationContext(tools, query, options = {}) {
+  const requirements = analyzeRequirements(query);
+  const capability = requestedCapability(query);
+  const eligible = selectEligible(tools);
+  if (isBroadQuery(query)) {
+    const refine = refinementForQuery(query, eligible);
+    if (refine) return { outcome: "refine", refine, requirements, capability, catalog: null };
+  }
+  let pool = eligible;
+  if (requirements.required.length) {
+    pool = pool.filter((tool) => requirements.required.every((constraint) => supportsConstraint(tool.description, constraint)));
+    if (!pool.length) return { outcome: "unsupported-requirement", refine: null, requirements, capability, catalog: null };
+  }
+  if (capability) {
+    const allowSupporting = wantsComponent(query);
+    const fitted = pool.filter((tool) => toolFitsCapability(tool, capability, { allowSupporting }));
+    if (fitted.length) pool = fitted;
+    else if (eligible.some((tool) => toolFitsCapability(tool, capability, { allowSupporting }))) {
+      // The directory has this kind of tool, but none meets the conditions.
+      // Offering an unrelated kind instead would invite a wrong recommendation.
+      return { outcome: "unsupported-requirement", refine: null, requirements, capability, catalog: null };
+    } else pool = pool.filter((tool) => !capabilityContradicted(tool, capability));
+  }
+  const built = buildTieredCatalog(pool, query, options);
+  const filtered = pool.length !== eligible.length;
+  return {
+    outcome: "ready",
+    refine: null,
+    requirements,
+    capability,
+    catalog: {
+      ...built,
+      total: eligible.length,
+      strategy: filtered ? "constraint-tiered" : built.strategy,
+    },
+  };
+}
+
+/**
+ * Drops grounded picks that do not fit the requested kind of task.
+ * Pricing and license rules stay in applyRequestConstraints.
+ */
+export function applyTaskFit(query, picks, tools) {
+  const capability = requestedCapability(query);
+  if (!capability) return { capability: null, picks: picks || [], dropped: 0 };
+  const allowSupporting = wantsComponent(query);
+  const byId = new Map((tools || []).map((tool) => [tool.id, tool]));
+  const kept = [];
+  for (const pick of picks || []) {
+    const tool = byId.get(pick.id);
+    if (tool && toolFitsCapability(tool, capability, { allowSupporting })) kept.push(pick);
+  }
+  return { capability, picks: kept, dropped: (picks || []).length - kept.length };
+}
+
+/*
+ * A claim in an explanation is a statement with a direction: "free" is not
+ * "has a free trial", and "no registration" is not "registration exists".
+ * Each claim therefore names the condition and the evidence state it needs.
+ * A topic word in the description is not evidence for the claim's direction.
+ */
+const CLAIM_ASSERTIONS = [
+  { id: "pricing", claim: /\bfree\b(?!\s+(?:tier|plan|version|account|credits?|trial))|\bno (?:cost|charge|fee|payment)\b|\bcost[- ]free\b|\bzero[- ]cost\b|\bwithout paying\b/iu, constraint: "free-access", want: SUPPORTED },
+  { id: "pricing", claim: /\bfree (?:tier|plan|version|account|credits?)\b/iu, mention: /\bfree (?:tier|plan|version|account|credits?)\b/iu },
+  { id: "pricing", claim: /\bfree trial\b|\btrial version\b/iu, mention: /\btrial\b/iu },
+  { id: "pricing", claim: /\bpaid\b|\bpremium\b|\bsubscription\b|\bper (?:month|year)\b/iu, mention: /\b(?:paid|premium|subscription|per (?:month|year))\b/iu },
+  { id: "registration", claim: /\bno (?:sign[- ]?up|registration|account|login)\b|\bwithout (?:an? )?(?:account|sign[- ]?up|registration|login)\b|\banonymous(?:ly)?\b/iu, constraint: "no-registration", want: SUPPORTED },
+  { id: "registration", claim: /\b(?:requires?|must create|need to create|sign[- ]?up required|registration required)\b[^.]{0,24}\b(?:account|sign[- ]?up|registration|login)\b/iu, constraint: "no-registration", want: CONTRADICTED },
+  { id: "licensing", claim: /\bopen[- ]source\b/iu, constraint: "open-source", want: SUPPORTED },
+  { id: "licensing", claim: /\bcommercial (?:use|rights?)\b/iu, constraint: "commercial-use", want: SUPPORTED },
+  { id: "licensing", claim: /\b(?:proprietary|closed[- ]source)\b/iu, constraint: "open-source", want: CONTRADICTED },
+  { id: "licensing", claim: /\b(?:mit|apache|gpl|bsd|isc)\b[ -]?licen[sc]ed?\b|\blicensed under\b/iu, mention: /\b(?:mit|apache|gpl|bsd|isc|licen[sc]e)\b/iu },
+  { id: "offline", claim: /\boffline\b/iu, constraint: "offline", want: SUPPORTED },
+  { id: "offline", claim: /\b(?:requires?|needs?) (?:an? )?internet\b|\bcloud[- ]only\b|\bonline only\b/iu, constraint: "offline", want: CONTRADICTED },
+  { id: "local-execution", claim: /\blocally\b|\blocal (?:inference|execution|model|models)\b|\bon-?device\b|\bself[- ]hosted\b/iu, constraint: "local-execution", want: SUPPORTED },
+  { id: "local-execution", claim: /\bcloud[- ]only\b|\bcloud processing\b|\bbrowser[- ]only\b/iu, constraint: "local-execution", want: CONTRADICTED },
+  { id: "platform", claim: /\bwindows\b/iu, constraint: "platform-windows", want: SUPPORTED },
+  { id: "platform", claim: /\bmacos\b|\bmac os\b/iu, constraint: "platform-macos", want: SUPPORTED },
+  { id: "platform", claim: /\blinux\b/iu, constraint: "platform-linux", want: SUPPORTED },
+  { id: "platform", claim: /\bandroid\b|\bios\b|\biphone\b|\bipad\b/iu, mention: /\b(?:android|ios|iphone|ipad)\b/iu },
+  { id: "hardware", claim: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu, mention: /\b(?:gpu|vram|cpu|ram|\d+ ?gb)\b/iu },
+  { id: "privacy", claim: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu, mention: /\b(?:privacy|private|encrypted|data (?:stays|never leaves))\b/iu },
+  { id: "performance", claim: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu, mention: /\b(?:fastest|blazing|lightning[- ]fast|instant|real[- ]time)\b/iu },
+];
+
+/**
+ * Claim categories in a generated explanation that the catalog description
+ * does not support in the claimed direction. "Paid with a free trial" does not
+ * support "completely free", and "requires registration" does not support
+ * "no registration".
+ */
 export function unsupportedClaims(reason, description) {
   const text = String(reason || "");
   const desc = String(description || "");
-  return CLAIM_RULES.filter((rule) => rule.test.test(text) && !rule.evidence.test(desc)).map((rule) => rule.id);
+  const unsupported = [];
+  for (const rule of CLAIM_ASSERTIONS) {
+    if (!rule.claim.test(text)) continue;
+    const supported = rule.constraint
+      ? constraintEvidence(desc, rule.constraint) === rule.want
+      : rule.mention
+        ? rule.mention.test(desc)
+        : true;
+    if (!supported && !unsupported.includes(rule.id)) unsupported.push(rule.id);
+  }
+  return unsupported;
 }
 
 /** A deterministic explanation taken from the catalog description, never from a claim. */
@@ -728,17 +1087,21 @@ export function validatePicks(rawPicks, candidates) {
       continue;
     }
     let reason = cleanReason(pick.reason);
-    if (!reason) {
-      reason = fallbackReason(tool);
-      if (reason) regrounded += 1;
-    } else if (unsupportedClaims(reason, tool.description).length) {
+    const beyond = reason ? claimsMissingFromDescription(reason, tool) : [];
+    const quote = typeof pick.evidence === "string" ? oneLine(pick.evidence).toLowerCase() : "";
+    const description = oneLine(tool.description).toLowerCase();
+    const evidenceMissing = quote.length >= 12 && !description.includes(quote);
+    // An explanation that paraphrases a capability, price, licence or platform
+    // the description does not support is replaced by the description itself.
+    // The pick is rejected only when there is nothing grounded to show.
+    if (!reason || evidenceMissing || beyond.length || unsupportedClaims(reason, tool.description).length) {
       const grounded = fallbackReason(tool);
       if (!grounded) {
         rejected += 1;
         continue;
       }
+      if (reason !== grounded) regrounded += 1;
       reason = grounded;
-      regrounded += 1;
     }
     if (!reason) {
       rejected += 1;

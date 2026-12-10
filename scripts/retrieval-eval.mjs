@@ -11,7 +11,7 @@
  * Run: node scripts/retrieval-eval.mjs
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { buildCompactCatalog, buildQueryAwareCatalog, buildTieredCatalog, selectEligible } from "../src/shared/recommendCore.js";
+import { buildCompactCatalog, buildQueryAwareCatalog, buildTieredCatalog, prepareRecommendationContext, selectEligible } from "../src/shared/recommendCore.js";
 
 const snapshotPath = process.env.TEMP.replace(/\\/g, "/") + "/aitoolbox-catalog.json";
 const { tools } = JSON.parse(readFileSync(snapshotPath, "utf8"));
@@ -54,6 +54,11 @@ const plan = [
   { name: "shortlist-40", build: (query) => buildQueryAwareCatalog(eligible, query, { limit: 40 }) },
   { name: "shortlist-80", build: (query) => buildQueryAwareCatalog(eligible, query, { limit: 80 }) },
   { name: "shortlist-120", build: (query) => buildQueryAwareCatalog(eligible, query, { limit: 120 }) },
+  { name: "constraint-tiered", build: (query) => {
+    const prepared = prepareRecommendationContext(tools, query);
+    if (!prepared.catalog) return { text: "", included: 0, total: eligible.length, candidates: [], strategy: prepared.outcome };
+    return prepared.catalog;
+  } },
 ];
 
 const rows = [];
@@ -103,9 +108,10 @@ for (const option of plan) {
   };
 }
 
-mkdirSync("artifacts/final-ux-ai-closure/data", { recursive: true });
+const outPath = process.env.RETRIEVAL_OUT || "artifacts/final-ux-ai-closure/data/retrieval-eval.json";
+mkdirSync(outPath.slice(0, outPath.lastIndexOf("/")), { recursive: true });
 writeFileSync(
-  "artifacts/final-ux-ai-closure/data/retrieval-eval.json",
+  outPath,
   JSON.stringify({ at: new Date().toISOString(), catalogTools: tools.length, eligible: eligible.length, summary, rows }, null, 2)
 );
 console.log(JSON.stringify({ catalogTools: tools.length, eligible: eligible.length, summary }, null, 2));

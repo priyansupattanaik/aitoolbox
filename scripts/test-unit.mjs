@@ -17,6 +17,8 @@ import {
   requiredConstraints, supportsConstraint, applyRequestConstraints, catalogHasConstraintSupport,
   analyzeRequirements, constraintEvidence, unsupportedClaims,
   buildTieredCatalog, buildQueryAwareCatalog, NIM_TIMEOUT_MS,
+  prepareRecommendationContext, applyTaskFit, requestedCapability, isBroadQuery, toolFitsCapability,
+  cutCodePoints,
 } from "../src/shared/recommendCore.js";
 import { MAX_QUERY_CHARS, MAX_PICKS, MAX_BODY_BYTES } from "../src/utils/recommendLimits.js";
 import { fetchRecommendations } from "../src/services/recommendService.js";
@@ -271,7 +273,7 @@ assert(MAX_CATALOG_CHARS <= 60000);
 assert.strictEqual(DEFAULT_NIM_MODEL, "nvidia/nemotron-3.5-super-vl-120b-a12b");
 assert(/commercial-use rights/i.test(SYSTEM_PROMPT));
 assert(/GitHub repository does not establish an open-source license/i.test(SYSTEM_PROMPT));
-assert.strictEqual(PROMPT_VERSION, "2026-12-09-closure-v4");
+assert.strictEqual(PROMPT_VERSION, "2026-12-10-intel-v6");
 const toml = readFileSync("netlify.toml", "utf8");
 assert.strictEqual(
   toml.match(/SECRETS_SCAN_OMIT_KEYS = "([^"]+)"/)?.[1],
@@ -357,6 +359,9 @@ assert.strictEqual(supportsConstraint("A free writing assistant", "commercial-us
 assert.strictEqual(supportsConstraint("A free writing assistant", "free-access"), true);
 assert.strictEqual(supportsConstraint("Start a free trial of the editor", "free-access"), false);
 assert.strictEqual(supportsConstraint("Source is at https://github.com/example/editor", "open-source"), false);
+assert.strictEqual(supportsConstraint("Supports open models", "open-source"), false, "open models are not a software license");
+assert.strictEqual(supportsConstraint("Self-hosted free image and video generation studio supporting 600+ open models, no subscription (MIT)", "open-source"), true, "a parenthetical MIT license is open-source evidence");
+assert.strictEqual(supportsConstraint("Self-hosted free image and video generation studio supporting 600+ open models, no subscription (MIT)", "free-access"), true);
 assert.strictEqual(supportsConstraint("Free editor released under the MIT license", "commercial-use"), true);
 assert.strictEqual(supportsConstraint("Free editor released under the MIT license", "open-source"), true);
 assert.strictEqual(supportsConstraint("MIT license for non-commercial personal use only", "commercial-use"), false);
@@ -437,6 +442,61 @@ assert.deepStrictEqual(requiredConstraints("Free and offline, with no signup"), 
 assert.deepStrictEqual(requiredConstraints("Open source but not necessarily free"), ["open-source"]);
 assert.deepStrictEqual(requiredConstraints("I prefer local execution but cloud is fine"), [], "preference is not a requirement");
 assert.deepStrictEqual(requiredConstraints("Not a video generator, I need a video editor"), []);
+
+console.log("Test 12e: semantic failures from the frozen evaluation...");
+const upscaler = { id: "AIImageUpscaler", name: "AI Image Upscaler", description: "Upscale and enhance photos with AI", url: "https://up.example", category: "image-generation", categoryName: "Image Generation" };
+const generator = { id: "OpenGenerativeAI", name: "Open-Generative-AI", description: "Self-hosted free image and video generation studio supporting 600+ open models, no subscription (MIT)", url: "https://og.example", category: "image-generation", categoryName: "Image Generation" };
+const freeUpscaler = { id: "FreeUpscale", name: "Free Upscale", description: "Free and open-source image upscaler", url: "https://fu.example", category: "image-generation", categoryName: "Image Generation" };
+const paidGenerator = { id: "PaidGen", name: "PaidGen", description: "Open-source image generator, paid only", url: "https://pg.example", category: "image-generation", categoryName: "Image Generation" };
+const writer = { id: "Writer", name: "Writer", description: "A writing assistant for email", url: "https://w.example", category: "text-generation", categoryName: "Text" };
+const offlineOss = { id: "OfflineOss", name: "OfflineOss", description: "Free open-source editor that works offline", url: "https://off.example", category: "text-generation", categoryName: "Text" };
+const semanticTools = [upscaler, generator, freeUpscaler, paidGenerator, writer, offlineOss];
+assert.strictEqual(requestedCapability("Help me create an image from a text description"), "image-generation");
+assert.strictEqual(toolFitsCapability(upscaler, "image-generation"), false, "an upscaler is not a text-to-image generator");
+assert.strictEqual(toolFitsCapability(generator, "image-generation"), true);
+assert.strictEqual(isBroadQuery("I need AI for work"), true);
+assert.strictEqual(isBroadQuery("Help me create an image from a text description"), false);
+const imagePrep = prepareRecommendationContext(semanticTools, "Help me create an image from a text description");
+assert.strictEqual(imagePrep.outcome, "ready");
+assert.ok(imagePrep.catalog.candidates.some((tool) => tool.id === "OpenGenerativeAI"));
+assert.ok(!imagePrep.catalog.candidates.some((tool) => tool.id === "AIImageUpscaler"));
+assert.ok(!imagePrep.catalog.candidates.some((tool) => tool.id === "FreeUpscale"));
+const ossPrep = prepareRecommendationContext(semanticTools, "Free and open source image generator");
+assert.deepStrictEqual(ossPrep.catalog.candidates.map((tool) => tool.id), ["OpenGenerativeAI"]);
+assert.strictEqual(ossPrep.catalog.strategy, "constraint-tiered");
+const broadPrep = prepareRecommendationContext(semanticTools, "I need AI for work");
+assert.strictEqual(broadPrep.outcome, "refine");
+assert.strictEqual(broadPrep.refine.question, "What would you like help with?");
+assert.ok(broadPrep.refine.options.some((option) => option.label === "Writing and communication"));
+assert.ok(!broadPrep.refine.options.some((option) => option.label === "Presentations and content"), "presentations stay out when the catalog has no coverage");
+// A query with conditions and no task now asks one question and keeps the
+// conditions, instead of reporting a plain filtered list.
+const both = prepareRecommendationContext(semanticTools, "Free and open source and offline");
+assert.strictEqual(both.outcome, "refine");
+assert.deepStrictEqual(both.refine.kept, ["free", "open source", "offline"]);
+assert.ok(both.refine.options.every((option) => option.query.includes("free, open source, offline")));
+const overclaim = validatePicks([{ ref: 1, reason: "Creates images from a text description" }], [{ ref: 1, id: upscaler.id, name: upscaler.name, description: upscaler.description, category: upscaler.category, url: upscaler.url }]);
+assert.strictEqual(overclaim.ok, true, "the entry stays usable");
+assert.strictEqual(overclaim.regrounded, 1, "a fabricated capability claim is replaced, not kept");
+assert.strictEqual(overclaim.picks[0].reason, upscaler.description, "the catalog sentence is shown instead of the paraphrase");
+assert.doesNotMatch(overclaim.picks[0].reason, /text description"?$/i);
+const loraReason = validatePicks([{ ref: 1, reason: "Stable Diffusion XL LoRA model on Civitai for image generation." }], [{ ref: 1, id: "Zoo", name: "Zoo", description: "Stable Diffusion XL LoRA model on Civitai", category: "image-generation", url: "https://z.example" }]);
+assert.strictEqual(loraReason.ok, true);
+assert.doesNotMatch(loraReason.picks[0].reason, /image generation/i, "an added capability phrase is replaced by the catalog sentence");
+const reground = validatePicks([{ ref: 1, reason: "Suitable for creating images from a text description", evidence: "this excerpt is not in the description" }], [{ ref: 1, id: generator.id, name: generator.name, description: generator.description, category: generator.category, url: generator.url }]);
+assert.strictEqual(reground.ok, true);
+assert.match(reground.picks[0].reason, /image and video generation/i);
+assert.doesNotMatch(reground.picks[0].reason, /text description/i);
+assert.deepStrictEqual(
+  applyTaskFit("Help me create an image from a text description", [{ id: "AIImageUpscaler", reason: "Upscale and enhance photos with AI" }, { id: "OpenGenerativeAI", reason: "image and video generation" }], semanticTools).picks.map((pick) => pick.id),
+  ["OpenGenerativeAI"]
+);
+assert.deepStrictEqual(applyRequestConstraints("a video editor, preferably free", [{ id: "paid", reason: "edits video" }], licenseTools).picks.map((pick) => pick.id), ["paid"], "task fit is not applied inside the pricing filter");
+const fullPrep = prepareRecommendationContext(recTools, "directory overview");
+assert.strictEqual(fullPrep.catalog.strategy, "tiered-full");
+assert.strictEqual(fullPrep.catalog.candidates.length, 3);
+const videoPrep = prepareRecommendationContext(recTools, "video editor");
+assert.deepStrictEqual(videoPrep.catalog.candidates.map((tool) => tool.id), ["CutKit"]);
 assert.deepStrictEqual(requiredConstraints("no free trials"), ["no-free-trial"]);
 assert.deepStrictEqual(requiredConstraints("Commercial use of generated images"), ["commercial-output-rights"], "output rights are not the software license");
 assert.deepStrictEqual(requiredConstraints("Runs entirely offline after installation"), ["offline"]);
@@ -493,6 +553,100 @@ assert.deepStrictEqual(
   "claims the description mentions are allowed"
 );
 assert.deepStrictEqual(unsupportedClaims("Free GPU required", "A text editor"), ["pricing", "hardware"]);
+
+console.log("Test 12f: explanation grounding follows the claim direction...");
+// Reproduction A: a pricing word in the description is not evidence that the
+// tool is completely free, and a registration word is not evidence of no signup.
+const basalt = { ref: 1, id: "Basalt", name: "Basalt", category: "video-generation", categoryName: "Video", description: "Paid video editor with free trial, requires registration.", url: "https://b.example/" };
+const libreDesk = { ref: 1, id: "LibreDesk", name: "LibreDesk", category: "image-generation", categoryName: "Images", description: "Free offline image editor, runs locally, no signup.", url: "https://l.example/" };
+const reproducedA = validatePicks([{ ref: 1, reason: "Completely free video editor with no registration." }], [basalt]);
+assert.strictEqual(reproducedA.ok, true, "the pick is still usable");
+assert.strictEqual(reproducedA.regrounded, 1, "a contradicted explanation is replaced");
+assert.strictEqual(reproducedA.picks[0].reason, basalt.description, "the catalog sentence becomes the explanation");
+assert.doesNotMatch(reproducedA.picks[0].reason, /completely free|no registration/i);
+// Each claim family is checked on its own, for both directions.
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Open source editor with no license fee." }], [basalt]).regrounded, 1, "licensing claim");
+assert.strictEqual(validatePicks([{ ref: 1, reason: "A cloud-only video editor that needs internet and runs on Windows only." }], [libreDesk]).regrounded, 1, "local, offline and platform claims");
+assert.strictEqual(validatePicks([{ ref: 1, reason: "No account needed, works offline." }], [basalt]).regrounded, 1, "registration and offline claims");
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Free video editor." }], [basalt]).regrounded, 1, "a free trial is not a free tool");
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Requires an account to use." }], [libreDesk]).regrounded, 1, "an account requirement is not evidence of one");
+// True statements are kept: the description supports each claimed direction.
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Paid video editor with a free trial." }], [basalt]).regrounded, 0, "a supported pricing claim is kept");
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Free offline editor with no signup that runs locally." }], [libreDesk]).regrounded, 0, "supported offline, registration and local claims are kept");
+assert.deepStrictEqual(unsupportedClaims("Completely free with no registration", basalt.description), ["pricing", "registration"]);
+assert.deepStrictEqual(unsupportedClaims("Paid with a free trial and registration", basalt.description), []);
+assert.deepStrictEqual(unsupportedClaims("Runs offline on Linux", libreDesk.description), ["platform"], "unsupported platform claim");
+
+console.log("Test 12g: direct task suitability...");
+// Reproduction B: category membership is not capability evidence.
+const styleLora = { id: "StyleLora", name: "Style LoRA", category: "image-generation", categoryName: "Image", description: "Stable Diffusion XL LoRA model for a brand style", url: "https://lo.example/" };
+const alignerKernel = { id: "AlignerKernel", name: "Fast Aligner", category: "audio", categoryName: "Audio", description: "Optimized CUDA kernels for speech-to-text forced alignment (MIT)", url: "https://al.example/" };
+const humanizer = { id: "TextHumanizer", name: "Text Humanizer", category: "text-generation", categoryName: "Text", description: "Humanize AI-generated text for natural readability", url: "https://hu.example/" };
+const nodeCompositor = { id: "NodeCompositor", name: "Node Compositor", category: "video-generation", categoryName: "Video", description: "Free, open-source node-based video compositor (GPL-2.0)", url: "https://nc.example/" };
+const directEditor = { id: "DirectEditor", name: "Direct Editor", category: "video-generation", categoryName: "Video", description: "Video editor with timeline, captions and export", url: "https://de.example/" };
+const directGenerator = { id: "DirectGenerator", name: "Direct Generator", category: "image-generation", categoryName: "Image", description: "Text-to-image generator with prompt presets", url: "https://dg.example/" };
+assert.strictEqual(toolFitsCapability(styleLora, "image-generation"), false, "a LoRA is not a text-to-image generator");
+assert.strictEqual(toolFitsCapability(alignerKernel, "transcription"), false, "an alignment kernel is not a transcriber");
+assert.strictEqual(toolFitsCapability(humanizer, "writing"), false, "a humanizer is not a drafting tool");
+assert.strictEqual(toolFitsCapability(nodeCompositor, "video-editing"), false, "a compositor is not a video editor");
+assert.strictEqual(toolFitsCapability(directEditor, "video-editing"), true);
+assert.strictEqual(toolFitsCapability(directGenerator, "image-generation"), true);
+assert.strictEqual(toolFitsCapability(styleLora, "image-generation", { allowSupporting: true }), true, "an explicit LoRA request may use a LoRA");
+const capabilityPool = [styleLora, alignerKernel, humanizer, nodeCompositor, directEditor, directGenerator];
+assert.deepStrictEqual(
+  prepareRecommendationContext(capabilityPool, "Help me create an image from a text description").catalog.candidates.map((tool) => tool.id),
+  ["DirectGenerator"],
+  "only the direct generator reaches the model"
+);
+assert.deepStrictEqual(
+  prepareRecommendationContext(capabilityPool, "I want editing a video").catalog.candidates.map((tool) => tool.id),
+  ["DirectEditor"]
+);
+assert.deepStrictEqual(
+  applyTaskFit("transcribe a meeting", [{ id: "AlignerKernel", reason: "kernels" }, { id: "DirectGenerator", reason: "generator" }], capabilityPool).picks.map((pick) => pick.id),
+  [],
+  "a supporting kernel is not a transcription solution"
+);
+const componentPrep = prepareRecommendationContext(capabilityPool, "Which LoRA model can I use to generate images in a brand style?");
+assert.ok(componentPrep.catalog.candidates.some((tool) => tool.id === "StyleLora"), "a component request still gets the component");
+assert.ok(componentPrep.catalog.candidates.some((tool) => tool.id === "DirectGenerator"), "a generator still fits the same request");
+
+console.log("Test 12h: broad requests ask one question and keep the conditions...");
+assert.strictEqual(isBroadQuery("Help me with my project."), true);
+assert.strictEqual(isBroadQuery("I need free offline AI tools for work."), true);
+assert.strictEqual(isBroadQuery("I need AI for work"), true);
+assert.strictEqual(isBroadQuery("Free video editor with no signup and offline"), false, "a named task is not broad");
+assert.strictEqual(isBroadQuery("Remove the background from a photo"), false);
+assert.strictEqual(isBroadQuery("Summarize a long PDF"), false);
+const broadTools = [...capabilityPool, libreDesk];
+const constrainedBroad = prepareRecommendationContext(broadTools, "I need free offline AI tools for work.");
+assert.strictEqual(constrainedBroad.outcome, "refine", "a broad request with conditions asks a question, never a no-match");
+assert.deepStrictEqual(constrainedBroad.refine.kept, ["free", "offline"]);
+assert.ok(constrainedBroad.refine.options.length > 0);
+assert.ok(constrainedBroad.refine.options.every((option) => /, free, offline$/.test(option.query)), "every option keeps the original conditions");
+const projectBroad = prepareRecommendationContext(broadTools, "Help me with my project.");
+assert.strictEqual(projectBroad.outcome, "refine");
+assert.deepStrictEqual(projectBroad.refine.kept, []);
+const choice = constrainedBroad.refine.options[0];
+assert.deepStrictEqual(requiredConstraints(choice.query), ["free-access", "offline"], "the chosen refinement still carries the conditions");
+assert.strictEqual(constrainedBroad.refine.kept.join(", "), "free, offline");
+
+console.log("Test 12i: truncation keeps whole words and qualifiers...");
+const longText = "AI video editor for small teams that adds captions, removes backgrounds, keeps reusable brand templates and exports to several social formats in one pass (MIT)";
+for (const limit of [40, 60, 90, 120, 160]) {
+  const cut = cutCodePoints(longText, limit);
+  assert.ok(cut.length <= limit, `cut stays within ${limit} code points`);
+  if (cut === longText) continue;
+  assert.ok(cut.endsWith("…"));
+  const body = cut.slice(0, -1);
+  assert.ok(longText.startsWith(body) || body.startsWith(longText.slice(0, 20)), "the cut text is a real prefix");
+  assert.doesNotMatch(body, /\([^)]*$/, `no unclosed group at ${limit}`);
+  const after = longText[body.length];
+  assert.ok(after === undefined || /[\s,;]/.test(after), `cut ends on a boundary at ${limit}, got "${body.slice(-12)}"`);
+}
+assert.ok(!cutCodePoints(longText, 90).includes("(MI"), "a licence note is never half-cut");
+assert.strictEqual(cutCodePoints("short text", 50), "short text", "short text is untouched");
+assert.strictEqual(cutCodePoints("alpha beta gamma", 0), "", "a zero limit returns an empty string");
 
 console.log("Test 12e: retrieval strategies keep every eligible entry...");
 const tiered = buildTieredCatalog(recTools, "video editor");
@@ -599,14 +753,14 @@ assert.strictEqual(otherCaller.status, 200);
 const afterWindow = await recommendPost("video editor", { ip: "rate-a", now: 5_000_000 + 60_000, tools: recTools, fetchImpl: countingFetch });
 assert.strictEqual(afterWindow.status, 200);
 
-const grounded = await recommendPost("video editor", {
+const grounded = await recommendPost("directory overview", {
   ip: "ground-1",
   now: 8_000_000,
   tools: recTools,
   fetchImpl: nimJson('{"picks":[{"ref":1,"reason":"Edits video"},{"ref":99,"reason":"invented"},{"ref":"2","reason":"string"},{"ref":1,"reason":"duplicate"}]}'),
 });
 assert.strictEqual(grounded.status, 200);
-assert.deepStrictEqual(await grounded.json(), { picks: [{ id: "CutKit", reason: "Edits video" }, { id: "LogoForge", reason: "string" }] });
+assert.deepStrictEqual(await grounded.json(), { picks: [{ id: "CutKit", reason: "Edits video" }, { id: "LogoForge", reason: "string" }], outcome: "recommended" });
 const ungrounded = await recommendPost("video editor", {
   ip: "ground-2",
   now: 8_000_100,
@@ -624,13 +778,14 @@ const malformed = await recommendPost("video editor", {
   fetchImpl: nimJson("Sure, here is some text"),
 });
 assert.strictEqual(malformed.status, 502);
+assert.strictEqual((await malformed.json()).outcome, "invalid-output");
 const noMatch = await recommendPost("video editor", {
   ip: "ground-4",
   now: 8_000_300,
   tools: recTools,
   fetchImpl: nimJson('{"picks":[]}'),
 });
-assert.deepStrictEqual(await noMatch.json(), { picks: [] });
+assert.deepStrictEqual(await noMatch.json(), { picks: [], outcome: "no-match" });
 let constraintCalls = 0;
 const abstained = await recommendPost("Only tools that are free for commercial use", {
   ip: "constraint-1",
@@ -639,7 +794,7 @@ const abstained = await recommendPost("Only tools that are free for commercial u
   fetchImpl: () => { constraintCalls += 1; return nimJson('{"picks":[{"ref":1,"reason":"free"}]}')(); },
 });
 assert.strictEqual(abstained.status, 200);
-assert.deepStrictEqual(await abstained.json(), { picks: [] });
+assert.deepStrictEqual(await abstained.json(), { picks: [], outcome: "unsupported-requirement" });
 assert.strictEqual(constraintCalls, 0, "unsupported commercial-use evidence does not call the provider");
 const licensedTools = flattenCatalog(buildCatalog(
   [
@@ -655,7 +810,62 @@ const filteredConstraint = await recommendPost("Only tools that are free for com
   fetchImpl: nimJson('{"picks":[{"ref":2,"reason":"Described as free"},{"ref":1,"reason":"Free and MIT licensed"}]}'),
 });
 assert.strictEqual(filteredConstraint.status, 200);
-assert.deepStrictEqual(await filteredConstraint.json(), { picks: [{ id: "MitFree", reason: "Free and MIT licensed" }] });
+assert.deepStrictEqual(await filteredConstraint.json(), { picks: [{ id: "MitFree", reason: "Free and MIT licensed" }], outcome: "recommended" });
+let semanticCalls = 0;
+const imageFailure = await recommendPost("Help me create an image from a text description", {
+  ip: "semantic-1",
+  now: 8_000_370,
+  tools: semanticTools,
+  fetchImpl: () => {
+    semanticCalls += 1;
+    return nimJson('{"picks":[{"id":"AIImageUpscaler","reason":"AI Image Upscaler enhances photos with AI, matching image creation from text."},{"id":"OpenGenerativeAI","reason":"Suitable for creating images from a text description"}]}')();
+  },
+});
+assert.strictEqual(imageFailure.status, 200);
+const imageBody = await imageFailure.json();
+assert.strictEqual(imageBody.outcome, "recommended");
+assert.deepStrictEqual(imageBody.picks.map((pick) => pick.id), ["OpenGenerativeAI"]);
+assert.match(imageBody.picks[0].reason, /image and video generation/i);
+assert.doesNotMatch(imageBody.picks[0].reason, /text description/i);
+const ossFailure = await recommendPost("Free and open source image generator", {
+  ip: "semantic-2",
+  now: 8_000_380,
+  tools: semanticTools,
+  fetchImpl: () => {
+    semanticCalls += 1;
+    return nimJson('{"picks":[{"id":"FreeUpscale","reason":"Free and open-source image upscaler"},{"id":"PaidGen","reason":"Open-source image generator"}]}')();
+  },
+});
+assert.strictEqual(ossFailure.status, 502, "picks outside the eligible context are invalid output");
+assert.strictEqual((await ossFailure.json()).outcome, "invalid-output");
+const broad = await recommendPost("I need AI for work", {
+  ip: "semantic-3",
+  now: 8_000_390,
+  tools: semanticTools,
+  fetchImpl: () => { semanticCalls += 1; return nimJson('{"picks":[]}')(); },
+});
+assert.strictEqual(broad.status, 200);
+const broadBody = await broad.json();
+assert.strictEqual(broadBody.outcome, "refine");
+assert.strictEqual(broadBody.picks.length, 0);
+assert.strictEqual(broadBody.refine.question, "What would you like help with?");
+const rejectedAll = await recommendPost("Transcribe a meeting recording", {
+  ip: "semantic-4",
+  now: 8_000_400,
+  tools: [writer],
+  fetchImpl: nimJson('{"picks":[{"ref":1,"reason":"Writes email"}]}'),
+});
+assert.deepStrictEqual(await rejectedAll.json(), { picks: [], outcome: "rejected-selections" });
+const timedOut = await recommendPost("directory overview", {
+  ip: "semantic-5",
+  now: 8_000_410,
+  tools: recTools,
+  fetchImpl: async () => { throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+});
+assert.strictEqual(timedOut.status, 502);
+assert.strictEqual((await timedOut.json()).outcome, "provider-unavailable");
+assert.ok(semanticCalls >= 1, "a specific image request still calls the provider");
+assert.ok(semanticCalls < 3, "a broad work request does not call the provider");
 const leaked = await recommendPost("video editor", {
   ip: "ground-5",
   now: 8_000_400,
@@ -1154,4 +1364,10 @@ assert(liveTools.every((t) => !("sourceScreenshot" in t) && !("sourceUrl" in t) 
 const withShort = liveTools.filter((t) => t.shortDescription).length;
 console.log(`Live short descriptions: ${withShort}/${liveTools.length}. Recently added: ${recentlyAdded(liveTools).map((t) => `${t.name} (${t.added})`).join(", ")}`);
 console.log(`Live compact catalog: ${liveCompact.included}/${liveCompact.total} tools, ${liveCompact.text.length} chars.`);
+console.log("Test 12j: local wording in a description is real evidence...");
+assert.strictEqual(constraintEvidence("Linux CLI that records your screen and transcribes it locally with a small model", "local-execution"), "supported");
+assert.strictEqual(constraintEvidence("Saves files locally in the browser cache", "local-execution"), "unknown", "a saved file is not local execution");
+const localTool = { ref: 1, id: "LocalCli", name: "Local CLI", category: "audio", categoryName: "Audio", description: "Linux CLI that records your screen and transcribes it locally with a small model", url: "https://lc.example/" };
+assert.strictEqual(validatePicks([{ ref: 1, reason: "Transcribes recordings locally on your machine." }], [localTool]).regrounded, 0, "a supported local claim is kept");
+
 console.log(`All unit tests passed. Live tools: ${totalTools} across ${live.groups.length} categories.`);

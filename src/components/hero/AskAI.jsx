@@ -19,6 +19,9 @@ export function AskAI({
   status = "idle",
   error = "",
   picks = [],
+  outcome = "",
+  refine = null,
+  errorOutcome = "",
   submittedQuery = "",
   pendingQuery = "",
   query = "",
@@ -27,6 +30,7 @@ export function AskAI({
   onCancel,
   onClear,
   onUseSearch,
+  onRefine,
 }) {
   const toolById = useMemo(() => new Map(tools.map((tool) => [tool.id, tool])), [tools]);
   const results = useMemo(
@@ -74,7 +78,9 @@ export function AskAI({
           <p className="font-body text-body-sm text-on-surface-subtle">
             {retryAfterLimit
               ? "The assistant allows a few requests per minute. Wait a moment, then try again."
-              : "Your words are still in the box above. Try again, or search the directory by keyword."}
+              : errorOutcome === "invalid-output"
+                ? "The answer could not be checked against the catalog. Try again, or search the directory by keyword."
+                : "Your words are still in the box above. Try again, or search the directory by keyword."}
           </p>
           <div className="flex flex-wrap items-center gap-sm">
             <button
@@ -123,14 +129,58 @@ export function AskAI({
         </div>
       )}
 
-      {status === "done" && results.length === 0 && (
+      {status === "done" && outcome === "refine" && refine && (
         <div className="rounded-lg border border-border-hairline bg-surface-elevated px-lg py-md flex flex-col gap-sm" role="status">
-          <p className="font-headline text-title-md text-on-surface">Nothing in this directory fits yet</p>
+          <p className="font-headline text-title-md text-on-surface">{refine.question}</p>
           <p className="font-body text-body-md text-on-surface-muted max-w-[70ch]">
-            We did not find a catalog entry that clearly matches this request. Try fewer words, a broader task, or browse the
-            categories.
+            This request could match several parts of the directory. Choose one, or edit the text above, then press Find tools.
+          </p>
+          {Array.isArray(refine.kept) && refine.kept.length > 0 && (
+            <p className="font-body text-body-sm text-on-surface-subtle">
+              Your requirements stay in the request: {refine.kept.join(", ")}.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-sm">
+            {(refine.options || []).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => onRefine?.(option)}
+                className="min-h-11 px-md rounded-full bg-surface-container border border-border-hairline text-on-surface font-label text-label-sm hover:border-border-strong"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {status === "done" && results.length === 0 && outcome !== "refine" && (
+        <div className="rounded-lg border border-border-hairline bg-surface-elevated px-lg py-md flex flex-col gap-sm" role="status">
+          <p className="font-headline text-title-md text-on-surface">
+            {outcome === "unsupported-requirement"
+              ? "Those requirements are not stated in this directory"
+              : outcome === "rejected-selections"
+                ? "Those suggestions did not match the catalog"
+                : "Nothing in this directory fits yet"}
+          </p>
+          <p className="font-body text-body-md text-on-surface-muted max-w-[70ch]">
+            {outcome === "unsupported-requirement"
+              ? "No catalog entry clearly meets every requirement you named. Remove one requirement, or search the directory by keyword."
+              : outcome === "rejected-selections"
+                ? "The assistant named entries that the catalog does not support for this request, so none are shown. Try again, or search the directory."
+                : "We did not find a catalog entry that clearly matches this request. Try fewer words, a broader task, or browse the categories."}
           </p>
           <div className="flex flex-wrap items-center gap-sm">
+            {outcome === "rejected-selections" && onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="px-md py-sm rounded-md bg-brand-blue text-on-brand-blue font-label text-label-md hover:bg-on-brand-blue-dim"
+              >
+                Try again
+              </button>
+            )}
             <button
               type="button"
               onClick={onClear}

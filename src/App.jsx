@@ -14,7 +14,7 @@ import { DirectoryPagination } from "./components/tools/DirectoryPagination.jsx"
 import { EmptyState } from "./components/common/EmptyState.jsx";
 import { CatalogError } from "./components/common/CatalogError.jsx";
 import { ErrorBoundary } from "./components/common/ErrorBoundary.jsx";
-import { rangeLabel } from "./utils/pagination.js";
+import { PAGE_SIZE, rangeLabel } from "./utils/pagination.js";
 import { EDITORS_PICK_ID } from "./utils/summary.js";
 import { TASK_SHORTCUTS, activeTaskId } from "./utils/tasks.js";
 import { useAskAI } from "./hooks/useAskAI.js";
@@ -136,9 +136,9 @@ export default function App() {
               </p>
             </div>
 
-            {ready && mode === "search" && (
-              <div className="mt-sm flex flex-wrap items-center gap-xs" aria-label="Explore by task">
-                <span className="font-body text-body-sm text-on-surface-subtle mr-xs">Explore by task</span>
+            {mode === "search" && (
+              <div className="mt-sm flex flex-nowrap sm:flex-wrap items-center gap-xs overflow-x-auto no-scrollbar" aria-label="Explore by task">
+                <span className="font-body text-body-sm text-on-surface-subtle mr-xs shrink-0">Explore by task</span>
                 {TASK_SHORTCUTS.map((task) => {
                   const active = selectedTask === task.id;
                   return (
@@ -146,6 +146,7 @@ export default function App() {
                       key={task.id}
                       type="button"
                       aria-pressed={active}
+                      disabled={!ready}
                       onClick={() => handleTask(task)}
                       className={
                         active
@@ -167,7 +168,10 @@ export default function App() {
               panelId="ask-panel"
               status={ask.status}
               error={ask.error}
+              errorOutcome={ask.errorOutcome}
               picks={ask.picks}
+              outcome={ask.outcome}
+              refine={ask.refine}
               submittedQuery={ask.submittedQuery}
               pendingQuery={ask.pendingQuery}
               query={query}
@@ -175,11 +179,17 @@ export default function App() {
               onCancel={ask.cancel}
               onClear={ask.clear}
               onUseSearch={handleUseSearch}
+              onRefine={(option) => {
+                // A choice fills the one input. It does not start a request:
+                // the visitor presses Find tools when the wording is right.
+                setQuery(option.query);
+                document.getElementById("search-input")?.focus();
+              }}
             />
           </section>
 
-          {/* Category access */}
-          {ready && mode === "search" && (
+          {/* Category access. The shell stays mounted while the catalog loads so the list does not jump down. */}
+          {mode === "search" && (ready ? (
             <CategoryNav
               categories={categories}
               activeCategory={activeCategory}
@@ -187,10 +197,22 @@ export default function App() {
               totalTools={totalTools}
               disabled={!ready}
             />
-          )}
+          ) : (
+            <section aria-label="Filter by category" className="py-md border-b border-border-hairline" aria-busy="true">
+              <div className="flex items-center justify-between gap-sm">
+                <div className="inline-flex items-center px-md py-xs rounded-full bg-surface-container border border-border-hairline font-label text-label-sm text-on-surface-muted">
+                  All tools
+                </div>
+                <div className="inline-flex items-center px-md py-xs rounded-full bg-surface-container border border-border-hairline font-label text-label-sm text-on-surface-muted">
+                  <span className="hidden sm:inline">Browse all categories</span>
+                  <span className="sm:hidden">Categories</span>
+                </div>
+              </div>
+            </section>
+          ))}
 
           {/* Results controls */}
-          {ready && mode === "search" && (
+          {mode === "search" && (
             <div className="py-sm flex flex-row items-center justify-between gap-sm border-b border-border-hairline">
               <div className="flex flex-wrap items-baseline gap-md min-w-0">
                 <h2 id="directory-title" className="font-headline text-headline-md text-on-surface truncate" tabIndex={-1}>
@@ -221,13 +243,23 @@ export default function App() {
           )}
 
           {/* Directory */}
-          <div id="directory" className="py-md" hidden={mode === "ai" || undefined}>
+          <div id="directory" className="py-md" hidden={mode === "ai" || undefined} aria-busy={!ready}>
             {!ready ? (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-md">
-                {Array.from({ length: 3 }, (_, i) => (
-                  <div key={i} className="p-xl bg-surface-elevated rounded-md animate-pulse h-40" />
-                ))}
-              </div>
+              <section aria-label="Directory results">
+                <p className="sr-only" role="status">Loading the directory</p>
+                <ul className="grid grid-cols-1 md:grid-cols-2 md:gap-x-xl border-b border-border-hairline">
+                  {Array.from({ length: PAGE_SIZE }, (_, i) => (
+                    <li key={i} className="py-lg border-t border-border-hairline flex flex-col gap-sm" aria-hidden="true">
+                      <div className="flex items-center gap-md">
+                        <div className="w-9 h-9 rounded-sm bg-surface-container shrink-0" />
+                        <div className="h-4 w-40 max-w-[50%] rounded-sm bg-surface-container" />
+                      </div>
+                      <div className="h-4 w-full max-w-[70ch] rounded-sm bg-surface-container" />
+                      <div className="h-11 w-36 rounded-sm bg-surface-container" />
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : filteredTools.length === 0 ? (
               <EmptyState query={query} onReset={reset} onAskAI={() => enterAskMode(query)} />
             ) : (
@@ -245,10 +277,21 @@ export default function App() {
             )}
           </div>
 
-          {/* Secondary discovery */}
-          {ready && mode === "search" && (
+          {/* Secondary discovery. Reserve the block during load so it does not push the footer. */}
+          {mode === "search" && (
             <div className="pb-xl">
-              <RecentlyAdded tools={allTools} onViewAllNewest={handleViewAllNewest} variant="compact" />
+              {ready ? (
+                <RecentlyAdded tools={allTools} onViewAllNewest={handleViewAllNewest} variant="compact" />
+              ) : (
+                <section aria-hidden="true" className="border-t border-border-hairline pt-lg">
+                  <h2 className="font-headline text-title-md text-on-surface">Recently added</h2>
+                  <div className="mt-sm grid grid-cols-1 sm:grid-cols-3 gap-sm">
+                    {Array.from({ length: 3 }, (_, i) => (
+                      <div key={i} className="h-16 rounded-md bg-surface-container" />
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </main>

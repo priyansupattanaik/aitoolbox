@@ -28,7 +28,7 @@ export function RecentlyAdded({ tools, onViewAllNewest }) {
           <button
             type="button"
             onClick={onViewAllNewest}
-            className="font-label text-label-sm text-on-brand-blue-dim hover:text-brand-blue transition-colors duration-120"
+            className="inline-flex items-center min-h-11 px-sm -mx-sm font-label text-label-sm text-on-brand-blue-dim hover:text-brand-blue transition-colors duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue rounded-sm"
           >
             View all newest
           </button>
@@ -45,7 +45,7 @@ export function RecentlyAdded({ tools, onViewAllNewest }) {
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-title text-title-sm text-on-surface truncate hover:text-brand-blue transition-colors duration-120"
+                    className="inline-flex items-center min-h-6 font-title text-title-sm text-on-surface truncate hover:text-brand-blue transition-colors duration-120"
                   >
                     {tool.name}
                   </a>

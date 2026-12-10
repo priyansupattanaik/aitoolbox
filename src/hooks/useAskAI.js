@@ -14,6 +14,9 @@ export function useAskAI() {
   const [status, setStatus] = useState("idle"); // idle | loading | done | error
   const [error, setError] = useState("");
   const [picks, setPicks] = useState([]);
+  const [outcome, setOutcome] = useState("");
+  const [refine, setRefine] = useState(null);
+  const [errorOutcome, setErrorOutcome] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [pendingQuery, setPendingQuery] = useState("");
   const controllerRef = useRef(null);
@@ -46,10 +49,14 @@ export function useAskAI() {
     setPendingQuery(prepared.query);
     setStatus("loading");
     setError("");
+    setErrorOutcome("");
     try {
-      const { picks: next } = await fetchRecommendations(prepared.query, controller.signal);
+      const next = await fetchRecommendations(prepared.query, controller.signal);
       if (seqRef.current !== seq) return;
-      setPicks(next);
+      setPicks(next.picks);
+      setOutcome(next.outcome || (next.picks.length ? "recommended" : "no-match"));
+      setRefine(next.refine || null);
+      setErrorOutcome("");
       submittedRef.current = prepared.query;
       setSubmittedQuery(prepared.query);
       setPendingQuery("");
@@ -58,12 +65,28 @@ export function useAskAI() {
       if (seqRef.current !== seq) return;
       if (err?.name === "AbortError") return;
       setPicks([]);
+      setOutcome("");
+      setRefine(null);
+      setErrorOutcome(err?.outcome || "provider-unavailable");
       submittedRef.current = prepared.query;
       setSubmittedQuery(prepared.query);
       setPendingQuery("");
       setError(err?.message || "Something went wrong. Please try again.");
       setStatus("error");
     }
+  }, []);
+
+  /** A broad request asks one question instead of spending an AI call. */
+  const refineWith = useCallback((text, nextRefine) => {
+    seqRef.current += 1;
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setPicks([]);
+    setError("");
+    setSubmittedQuery(String(text || "").trim());
+    setRefine(nextRefine || null);
+    setOutcome("refine");
+    setStatus("done");
   }, []);
 
   const retry = useCallback(() => {
@@ -75,6 +98,9 @@ export function useAskAI() {
     controllerRef.current?.abort();
     controllerRef.current = null;
     setPicks([]);
+    setOutcome("");
+    setRefine(null);
+    setErrorOutcome("");
     setError("");
     setPendingQuery("");
     submittedRef.current = "";
@@ -82,5 +108,5 @@ export function useAskAI() {
     setStatus("idle");
   }, []);
 
-  return { status, error, picks, submittedQuery, pendingQuery, submit, retry, cancel, clear };
+  return { status, error, errorOutcome, picks, outcome, refine, submittedQuery, pendingQuery, submit, retry, cancel, clear };
 }

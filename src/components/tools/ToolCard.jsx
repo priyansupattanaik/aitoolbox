@@ -72,7 +72,7 @@ export function ToolCard({ tool, className = "" }) {
             {tool?.added ? <span className="tabular-nums">Added {formatDateShort(tool.added)}</span> : null}
             {tool?.source ? <span>{tool.source}</span> : null}
             {hasGitHub && (
-              <a href={tool.github.trim()} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-xs text-on-surface-muted hover:text-brand-blue">
+              <a href={tool.github.trim()} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-xs min-h-6 text-on-surface-muted hover:text-brand-blue">
                 <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                 Repository
               </a>

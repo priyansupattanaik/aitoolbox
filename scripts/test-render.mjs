@@ -120,6 +120,24 @@ const panel = renderToStaticMarkup(
 assert(panel.includes("Describe a task"), "the panel explains itself in plain words");
 assert(panel.includes("Find tools"), "the panel points at the explicit AI action");
 assert(!/<input/i.test(panel), "Ask AI does not render a second text field");
+const refinePanel = renderToStaticMarkup(
+  React.createElement(AskAI, {
+    tools: [tool],
+    open: true,
+    available: true,
+    status: "done",
+    outcome: "refine",
+    picks: [],
+    refine: {
+      question: "What would you like help with?",
+      options: [{ id: "writing", label: "Writing and communication", query: "Help me write and edit text" }],
+    },
+  })
+);
+assert(refinePanel.includes("What would you like help with?"), "a broad request offers a clarification");
+assert(refinePanel.includes("Writing and communication"), "the clarification uses a catalog-backed option");
+assert(!refinePanel.includes("Nothing in this directory fits yet"), "a broad request is not called a no-match");
+assert(!/<input/i.test(refinePanel), "clarification does not add a second text field");
 assert(!/nemotron|nvidia|token limit/i.test(panel), "no provider internals in the interface");
 
 console.log("Render 7: the hidden panel stays mounted for Directory search...");
